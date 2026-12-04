@@ -33,6 +33,35 @@ export function getApiBase() {
   return API_BASE;
 }
 
+function uploadFormDataWithXHR(path, formData) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API_BASE}${path}`);
+    if (authToken) {
+      xhr.setRequestHeader('Authorization', `Bearer ${authToken}`);
+    }
+    xhr.onload = () => {
+      try {
+        const data = xhr.responseText ? JSON.parse(xhr.responseText) : {};
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(data);
+        } else {
+          reject(new Error(data.detail || data.message || `Upload failed (${xhr.status})`));
+        }
+      } catch {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve({});
+        } else {
+          reject(new Error(`Upload failed (${xhr.status})`));
+        }
+      }
+    };
+    xhr.onerror = () => reject(new Error('Network error while uploading file'));
+    xhr.ontimeout = () => reject(new Error('Upload timed out'));
+    xhr.send(formData);
+  });
+}
+
 // ── Token & User Persistence ───────────────────────────
 const TOKEN_KEY = 'technulaeduflow_auth_token';
 const USER_KEY = 'technulaeduflow_auth_user';
@@ -336,7 +365,36 @@ export const parentApi = {
       method: 'POST',
       body: JSON.stringify({ school_id: schoolId, phone, otp }),
     });
-    if (data.status === 'AUTHENTICATED' && data.access_token && data.user) {
+    if ((data.status === 'AUTHENTICATED' || data.status === 'PENDING_APPROVAL') && data.access_token && data.user) {
+      await persistAuth(data.access_token, data.user);
+    }
+    return data;
+  },
+
+  // ── Unregistered Parent Onboarding (Link Code & Access Request) ──
+  sendOnboardingOtp: (schoolId, phone, mode = 'link_code') =>
+    request('/auth/parent/onboarding/send-otp', {
+      method: 'POST',
+      body: JSON.stringify({ school_id: schoolId, phone, mode }),
+    }),
+
+  verifyLinkCodeOnboarding: async (payload) => {
+    const data = await request('/auth/parent/onboarding/link-code', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (data.access_token && data.user) {
+      await persistAuth(data.access_token, data.user);
+    }
+    return data;
+  },
+
+  submitParentAccessRequest: async (payload) => {
+    const data = await request('/auth/parent/onboarding/request-access', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (data.access_token && data.user) {
       await persistAuth(data.access_token, data.user);
     }
     return data;
@@ -406,6 +464,7 @@ export const parentApi = {
           student_name: payload.studentName || payload.student_name,
           verification_code: payload.verificationCode || payload.verification_code,
           relation: payload.relation || 'Guardian',
+          reason: payload.reason || undefined,
         }),
       });
     }
@@ -427,6 +486,9 @@ export const parentApi = {
   getPendingLinks: () =>
     request('/parent/pending-links'),
 
+  dismissRejectedLink: (linkId) =>
+    request(`/parent/pending-links/${linkId}`, { method: 'DELETE' }),
+
   // ── Student Overview (Home Dashboard) ──
   getChildOverview: (studentId) =>
     request(`/parent/student-overview/${studentId}`),
@@ -439,16 +501,60 @@ export const parentApi = {
   getReportCard: (studentId, examId = 'latest') =>
     request(`/report-cards/student/${studentId}/exam/${examId}`),
 
+  // ── Student Progress & AI Insights ──
+  getStudentProgressAnalytics: (studentId, filters = {}) => {
+    const p = new URLSearchParams();
+    if (filters.academic_year) p.append('academic_year', filters.academic_year);
+    if (filters.term) p.append('term', filters.term);
+    if (filters.exam_id) p.append('exam_id', filters.exam_id);
+    if (filters.subject_id) p.append('subject_id', filters.subject_id);
+    if (filters.start_date) p.append('start_date', filters.start_date);
+    if (filters.end_date) p.append('end_date', filters.end_date);
+    const qs = p.toString();
+    return request(`/analytics/student-progress/${studentId}${qs ? `?${qs}` : ''}`);
+  },
+
   // ── Homework ──
   getStudentHomework: (studentId) =>
     request(`/homework/student/${studentId}`),
 
+  submitHomework: async (hwId, studentId, fileUri, fileName, fileType) => {
+    const formData = new FormData();
+    formData.append('student_id', String(studentId));
+    formData.append('file', {
+      uri: String(fileUri),
+      name: String(fileName || 'homework.pdf'),
+      type: String(fileType || 'application/pdf'),
+    });
+    return uploadFormDataWithXHR(`/homework/${hwId}/submit`, formData);
+  },
+
   // ── Fees ──
-  getStudentFeeDues: (studentId) =>
-    request(`/fees/student/${studentId}/dues`),
+  getFeeConfig: (schoolId) =>
+    request(`/fees/config?school_id=${schoolId}`),
+
+  getStudentFeeDues: (studentId, academicYear) => {
+    const qs = academicYear ? `?academic_year=${encodeURIComponent(academicYear)}` : '';
+    return request(`/fees/student/${studentId}/dues${qs}`);
+  },
+
+  createFeeOrder: (data) =>
+    request('/fees/orders/create', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  verifyFeeOrder: (data) =>
+    request('/fees/orders/verify', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
 
   getFeeReceipt: (receiptNo) =>
-    request(`/fees/receipts/${receiptNo}`),
+    request(`/fees/receipts/${encodeURIComponent(receiptNo)}`),
+
+  getFeeReceiptHtmlUrl: (receiptNo) =>
+    `${getApiBase()}/fees/receipts/${encodeURIComponent(receiptNo)}/html`,
 
   // ── Leave Management ──
   applyLeave: (data) =>
@@ -501,20 +607,11 @@ export const parentApi = {
   uploadFile: async (fileUri, fileName, fileType) => {
     const formData = new FormData();
     formData.append('file', {
-      uri: fileUri,
-      name: fileName || 'upload.jpg',
-      type: fileType || 'image/jpeg',
+      uri: String(fileUri),
+      name: String(fileName || 'upload.jpg'),
+      type: String(fileType || 'image/jpeg'),
     });
-    const res = await fetch(`${API_BASE}/upload/file`, {
-      method: 'POST',
-      headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
-      body: formData,
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Upload failed' }));
-      throw new Error(err.detail || 'Upload failed');
-    }
-    return await res.json();
+    return uploadFormDataWithXHR('/upload/file', formData);
   },
 
   // ── C10: Encrypted Exam Answer Sheets (AES-256) ──

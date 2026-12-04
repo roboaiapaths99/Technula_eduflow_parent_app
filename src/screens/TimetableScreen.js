@@ -40,8 +40,10 @@ export default function TimetableScreen({ user = {}, activeChild = null } = {}) 
         const rawDay = scheduleRaw[d];
         if (Array.isArray(rawDay)) {
           rawDay.forEach((slot) => {
-            const pNum = slot.period_number || slot.period;
-            if (pNum) parsedGrid[d][pNum] = slot;
+            const pNum = slot.period_number ?? slot.period;
+            if (pNum !== null && pNum !== undefined && pNum !== '') {
+              parsedGrid[d][pNum] = slot;
+            }
           });
         } else if (typeof rawDay === 'object' && rawDay !== null) {
           parsedGrid[d] = rawDay;
@@ -49,8 +51,24 @@ export default function TimetableScreen({ user = {}, activeChild = null } = {}) 
       }
       setTimetable(parsedGrid);
 
-      // Normalize today's periods array
-      const periods = today?.periods || (Array.isArray(today) ? today : []);
+      // Normalize today's periods array sorted chronologically by time
+      const toSortMins = (timeStr, fallbackP) => {
+        const raw = String(timeStr || '').trim().toUpperCase().split('-')[0].trim();
+        const m = raw.match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/);
+        if (m) {
+          let hr = parseInt(m[1], 10);
+          const mn = parseInt(m[2], 10);
+          const mer = m[3];
+          if (mer === 'PM' && hr < 12) hr += 12;
+          else if (mer === 'AM' && hr === 12) hr = 0;
+          else if (!mer && hr >= 1 && hr <= 6) hr += 12;
+          return hr * 60 + mn;
+        }
+        return 1440 + (Number(fallbackP) || 0);
+      };
+      const periods = [...(today?.periods || (Array.isArray(today) ? today : []))].sort(
+        (a, b) => toSortMins(a.start_time || a.time, a.period || a.period_number) - toSortMins(b.start_time || b.time, b.period || b.period_number)
+      );
       setTodaySchedule(periods);
     } catch (e) {
       setError(e.message || 'Failed to load timetable');
@@ -98,22 +116,30 @@ export default function TimetableScreen({ user = {}, activeChild = null } = {}) 
         <Text style={styles.todayLabel}>📍 TODAY'S SCHEDULE — {todayName.toUpperCase()}</Text>
         {todaySchedule.length > 0 ? (
           <View style={{ marginTop: 10, gap: 8 }}>
-            {todaySchedule.map((slot, idx) => (
-              <View key={idx} style={styles.todaySlot}>
-                <View style={styles.periodBadge}>
-                  <Text style={styles.periodText}>P{slot.period || slot.period_number || idx + 1}</Text>
+            {todaySchedule.map((slot, idx) => {
+              const slotType = (slot.type || slot.slot_type || 'CLASS').toUpperCase();
+              const isBreak = slotType !== 'CLASS';
+              return (
+              <View key={idx} style={[styles.todaySlot, isBreak && { backgroundColor: '#FFFBEB', borderColor: '#FDE68A', borderWidth: 1, borderRadius: 10, paddingHorizontal: 8 }]}>
+                <View style={[styles.periodBadge, isBreak && { backgroundColor: '#FEF3C7' }]}>
+                  <Text style={[styles.periodText, isBreak && { color: '#B45309' }]}>
+                    {isBreak ? (slotType === 'LUNCH' ? '🍽️' : '☕') : `P${slot.period || slot.period_number || idx + 1}`}
+                  </Text>
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.slotSubject}>{slot.subject || slot.subject_name || '—'}</Text>
-                  <Text style={styles.slotTeacher}>
-                    {slot.teacher || slot.teacher_name || 'Class Teacher'} {slot.room || slot.room_number ? `• ${slot.room || slot.room_number}` : ''}
-                  </Text>
+                  <Text style={[styles.slotSubject, isBreak && { color: '#92400E' }]}>{slot.subject || slot.subject_name || '—'}</Text>
+                  {!isBreak && (
+                    <Text style={styles.slotTeacher}>
+                      {slot.teacher || slot.teacher_name || 'Class Teacher'} {slot.room || slot.room_number ? `• ${slot.room || slot.room_number}` : ''}
+                    </Text>
+                  )}
                 </View>
                 <Text style={styles.slotTime}>
                   {slot.time || `${slot.start_time || ''} - ${slot.end_time || ''}` || PERIOD_TIMES[idx] || ''}
                 </Text>
               </View>
-            ))}
+              );
+            })}
           </View>
         ) : (
           <Text style={styles.noClass}>No classes scheduled today</Text>
@@ -121,6 +147,44 @@ export default function TimetableScreen({ user = {}, activeChild = null } = {}) 
       </View>
 
       {/* Weekly Timetable Grid */}
+      {(() => {
+        const toSortMins = (timeStr, fallbackP) => {
+          const raw = String(timeStr || '').trim().toUpperCase().split('-')[0].trim();
+          const m = raw.match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/);
+          if (m) {
+            let hr = parseInt(m[1], 10);
+            const mn = parseInt(m[2], 10);
+            const mer = m[3];
+            if (mer === 'PM' && hr < 12) hr += 12;
+            else if (mer === 'AM' && hr === 12) hr = 0;
+            else if (!mer && hr >= 1 && hr <= 6) hr += 12;
+            return hr * 60 + mn;
+          }
+          return 1440 + (Number(fallbackP) || 0);
+        };
+        const periodNums = [1, 2, 3, 4, 5, 6, 7, 8];
+        const periodMins = {};
+        const breakCols = new Set();
+        DAYS.forEach((d) => {
+          Object.entries(timetable[d] || {}).forEach(([k, slot]) => {
+            const n = Number(k);
+            if (!Number.isNaN(n)) {
+              if (!periodNums.includes(n)) periodNums.push(n);
+              const mins = toSortMins(slot?.start_time || slot?.time, n);
+              if (periodMins[n] === undefined || mins < periodMins[n]) periodMins[n] = mins;
+              if (slot && (slot.slot_type || slot.type || 'CLASS').toUpperCase() !== 'CLASS') {
+                breakCols.add(n);
+              }
+            }
+          });
+        });
+        periodNums.sort((a, b) => {
+          const ma = periodMins[a] ?? (1440 + a);
+          const mb = periodMins[b] ?? (1440 + b);
+          if (ma !== mb) return ma - mb;
+          return a - b;
+        });
+        return (
       <View style={styles.sectionCard}>
         <Text style={styles.sectionTitle}>📋 Weekly Timetable</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
@@ -130,11 +194,16 @@ export default function TimetableScreen({ user = {}, activeChild = null } = {}) 
               <View style={[styles.gridCell, styles.gridHeader, { width: 80 }]}>
                 <Text style={styles.gridHeaderText}>Day</Text>
               </View>
-              {Array.from({ length: 8 }).map((_, i) => (
-                <View key={i} style={[styles.gridCell, styles.gridHeader, { width: 90 }]}>
-                  <Text style={styles.gridHeaderText}>P{i + 1}</Text>
+              {periodNums.map((pNum) => {
+                const isBreakCol = breakCols.has(pNum);
+                return (
+                <View key={pNum} style={[styles.gridCell, styles.gridHeader, { width: 90 }, isBreakCol && { backgroundColor: '#FFFBEB' }]}>
+                  <Text style={[styles.gridHeaderText, isBreakCol && { color: '#B45309' }]}>
+                    {isBreakCol ? '☕ Break' : `P${pNum}`}
+                  </Text>
                 </View>
-              ))}
+                );
+              })}
             </View>
 
             {/* Day Rows */}
@@ -148,18 +217,21 @@ export default function TimetableScreen({ user = {}, activeChild = null } = {}) 
                       {day.substring(0, 3)}
                     </Text>
                   </View>
-                  {Array.from({ length: 8 }).map((_, pIdx) => {
-                    const slot = daySlots[pIdx + 1] || daySlots[String(pIdx + 1)];
+                  {periodNums.map((pNum) => {
+                    const slot = daySlots[pNum] || daySlots[String(pNum)];
+                    const isBreak = slot && (slot.slot_type || slot.type || 'CLASS').toUpperCase() !== 'CLASS';
                     return (
-                      <View key={pIdx} style={[styles.gridCell, { width: 90 }]}>
+                      <View key={pNum} style={[styles.gridCell, { width: 90 }, isBreak && { backgroundColor: '#FFFBEB' }]}>
                         {slot ? (
                           <>
-                            <Text style={styles.cellSubject} numberOfLines={1}>
-                              {slot.subject_name || slot.subject || '—'}
+                            <Text style={[styles.cellSubject, isBreak && { color: '#B45309' }]} numberOfLines={1}>
+                              {isBreak ? `☕ ${slot.subject_name || slot.subject || 'Break'}` : (slot.subject_name || slot.subject || '—')}
                             </Text>
-                            <Text style={styles.cellTeacher} numberOfLines={1}>
-                              {slot.teacher_name || ''}
-                            </Text>
+                            {!isBreak && (
+                              <Text style={styles.cellTeacher} numberOfLines={1}>
+                                {slot.teacher_name || ''}
+                              </Text>
+                            )}
                           </>
                         ) : (
                           <Text style={styles.cellEmpty}>—</Text>
@@ -173,6 +245,8 @@ export default function TimetableScreen({ user = {}, activeChild = null } = {}) 
           </View>
         </ScrollView>
       </View>
+        );
+      })()}
     </ScrollView>
   );
 }

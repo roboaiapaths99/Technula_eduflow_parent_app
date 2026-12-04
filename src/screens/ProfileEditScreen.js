@@ -240,9 +240,10 @@ export default function ProfileEditScreen({ user, activeChild }) {
         <TextInput
           style={styles.input}
           value={emergencyContactPhone}
-          onChangeText={setEmergencyContactPhone}
-          keyboardType="phone-pad"
-          placeholder="+91 98765 00000"
+          onChangeText={(val) => setEmergencyContactPhone(String(val || '').replace(/\D/g, '').slice(0, 10))}
+          keyboardType="number-pad"
+          maxLength={10}
+          placeholder="9876500000"
         />
       </View>
 
@@ -347,10 +348,10 @@ export default function ProfileEditScreen({ user, activeChild }) {
               <TextInput
                 style={styles.modalInput}
                 value={newPhone}
-                onChangeText={setNewPhone}
-                placeholder="98765 00000"
+                onChangeText={(val) => setNewPhone(String(val || '').replace(/\D/g, '').slice(0, 10))}
+                placeholder="9876500000"
                 placeholderTextColor="#94a3b8"
-                keyboardType="phone-pad"
+                keyboardType="number-pad"
                 maxLength={10}
               />
             </View>

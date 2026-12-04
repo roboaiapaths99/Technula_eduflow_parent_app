@@ -7,7 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { parentApi, formatUserError } from '../api';
 import { theme } from '../theme';
 
-export default function NotificationCenterModal({ visible, onClose }) {
+export default function NotificationCenterModal({ visible, onClose, onNavigate, onUnreadCountChange }) {
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('ALL'); // 'ALL' | 'HOMEWORK' | 'ATTENDANCE' | 'FEES'
@@ -22,7 +22,11 @@ export default function NotificationCenterModal({ visible, onClose }) {
     setLoading(true);
     try {
       const data = await parentApi.getNotifications(false, 40);
-      setNotifications(data || []);
+      const list = Array.isArray(data) ? data : [];
+      setNotifications(list);
+      if (onUnreadCountChange) {
+        onUnreadCountChange(list.filter(n => !n.read_at).length);
+      }
     } catch (err) {
       console.warn('Failed to load notifications:', err);
     } finally {
@@ -31,43 +35,50 @@ export default function NotificationCenterModal({ visible, onClose }) {
   };
 
   const handleMarkRead = async (id) => {
+    const nowIso = new Date().toISOString();
+    setNotifications(prev => {
+      const next = prev.map(n => n.id === id ? { ...n, read_at: n.read_at || nowIso } : n);
+      if (onUnreadCountChange) {
+        onUnreadCountChange(next.filter(n => !n.read_at).length);
+      }
+      return next;
+    });
     try {
       await parentApi.markNotificationRead(id);
-      setNotifications(prev =>
-        prev.map(n => n.id === id ? { ...n, read_at: new Date().toISOString() } : n)
-      );
     } catch (err) {
       console.warn('Failed to mark read:', err);
     }
   };
 
-  const getEventIcon = (eventType) => {
-    switch ((eventType || '').toUpperCase()) {
-      case 'HOMEWORK_ASSIGNED':
-      case 'HOMEWORK':
-        return '📚';
-      case 'ATTENDANCE_CHECKIN':
-      case 'ATTENDANCE_ALERT':
-      case 'ABSENCE_ALERT':
-        return '🏫';
-      case 'GATE_PASS_APPROVED':
-      case 'GATE_PASS':
-        return '🎫';
-      case 'FEE_RECEIPT':
-      case 'FEE_DUE':
-        return '💳';
-      case 'ACTIVITY_PUBLISHED':
-      case 'ANNOUNCEMENT':
-      case 'BROADCAST_ALERT':
-        return '📢';
-      case 'TEST_ALERT':
-        return '🔔';
-      case 'PROFILE_APPROVED':
-      case 'PROFILE_UPDATED':
-        return '📱';
-      default:
-        return '🔔';
+  const handleMarkAllRead = async () => {
+    const unread = notifications.filter(n => !n.read_at);
+    if (unread.length === 0) return;
+    const nowIso = new Date().toISOString();
+    setNotifications(prev => prev.map(n => ({ ...n, read_at: n.read_at || nowIso })));
+    if (onUnreadCountChange) {
+      onUnreadCountChange(0);
     }
+    try {
+      await Promise.all(unread.map(n => parentApi.markNotificationRead(n.id)));
+    } catch (err) {
+      console.warn('Failed to mark all read:', err);
+    }
+  };
+
+  const getEventIcon = (eventType) => {
+    const t = (eventType || '').toUpperCase();
+    if (t.includes('DATESHEET') || t.includes('SCHEDULE')) return '📅';
+    if (t.includes('RESULT') || t.includes('MARKS') || t.includes('REPORT')) return '📊';
+    if (t.includes('CHAT') || t.includes('MESSAGE')) return '💬';
+    if (t.includes('DIARY')) return '📝';
+    if (t.includes('HOMEWORK')) return '📚';
+    if (t.includes('ATTENDANCE') || t.includes('ABSENCE')) return '🏫';
+    if (t.includes('GATE')) return '🎫';
+    if (t.includes('FEE')) return '💳';
+    if (t.includes('HOLIDAY')) return '🏖️';
+    if (t.includes('ACTIVITY') || t.includes('ANNOUNCEMENT') || t.includes('BROADCAST')) return '📢';
+    if (t.includes('PROFILE')) return '📱';
+    return '🔔';
   };
 
   const filteredList = notifications.filter(n => {
@@ -103,9 +114,19 @@ export default function NotificationCenterModal({ visible, onClose }) {
               </View>
               <Text style={styles.headerSub}>Live campus notices, homework & check-ins</Text>
             </View>
-            <TouchableOpacity style={styles.closeButton} onPress={onClose}>
-              <Text style={styles.closeButtonText}>✕</Text>
-            </TouchableOpacity>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              {unreadCount > 0 && (
+                <TouchableOpacity
+                  style={{ backgroundColor: 'rgba(59, 130, 246, 0.18)', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(59, 130, 246, 0.4)' }}
+                  onPress={handleMarkAllRead}
+                >
+                  <Text style={{ color: '#60a5fa', fontSize: 11, fontWeight: '800' }}>Mark All Read</Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity style={styles.closeButton} onPress={onClose}>
+                <Text style={styles.closeButtonText}>✕</Text>
+              </TouchableOpacity>
+            </View>
           </View>
 
           {/* Filters */}
@@ -145,7 +166,13 @@ export default function NotificationCenterModal({ visible, onClose }) {
                 return (
                   <TouchableOpacity
                     style={[styles.card, isUnread && styles.cardUnread]}
-                    onPress={() => handleMarkRead(item.id)}
+                    onPress={() => {
+                      handleMarkRead(item.id);
+                      if (onNavigate) {
+                        onNavigate(item);
+                        onClose();
+                      }
+                    }}
                     activeOpacity={0.8}
                   >
                     <View style={styles.cardHeader}>

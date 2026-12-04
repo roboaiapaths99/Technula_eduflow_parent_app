@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import { theme } from '../theme';
 import { parentApi, getApiBase } from '../api';
+import { useRealtimeRefresh } from '../realtime';
 
 export default function HomeScreen({
   user,
@@ -15,6 +16,7 @@ export default function HomeScreen({
   onRefreshChildren,
   onNavigate,
   onLinkChild,
+  onDismissRejectedLink,
 }) {
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
@@ -77,7 +79,16 @@ export default function HomeScreen({
 
         parentApi.getAnnouncements(schoolId).then((nRes) => {
           const list = Array.isArray(nRes) ? nRes : [];
-          setLatestNotice(list.length > 0 ? list[0] : null);
+          const startOfToday = new Date();
+          startOfToday.setHours(0, 0, 0, 0);
+          const activeNotices = list.filter((n) => {
+            const dateStr = n?.expires_at || n?.valid_until || n?.event_date || n?.end_date || n?.created_at;
+            if (!dateStr) return true;
+            const d = new Date(dateStr);
+            if (isNaN(d.getTime())) return true;
+            return d >= startOfToday;
+          });
+          setLatestNotice(activeNotices.length > 0 ? activeNotices[0] : null);
         }).catch(() => {});
       }
     } catch (e) {
@@ -91,6 +102,10 @@ export default function HomeScreen({
   useEffect(() => {
     loadStudentData();
   }, [studentId]);
+
+  useRealtimeRefresh(['homework', 'parent_links', 'fees', 'marks', 'leaves'], () => {
+    if (studentId) loadStudentData();
+  });
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -151,60 +166,91 @@ export default function HomeScreen({
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
     >
       {/* ── 0. MULTI-CHILD SIBLING SWITCHER BAR ── */}
-      {(children.length > 1 || pendingLinks.length > 0) && (
-        <View style={styles.childBarContainer}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.childBarScroll}>
-            {children.map((child) => {
-              const isActive = activeChild?.student_id === child.student_id;
-              return (
-                <TouchableOpacity
-                  key={child.student_id}
-                  style={[styles.childChip, isActive && styles.childChipActive]}
-                  onPress={() => onSelectChild && onSelectChild(child)}
-                  activeOpacity={0.8}
-                >
-                  <View style={[styles.childChipDot, isActive && { backgroundColor: '#10B981' }]} />
-                  <Text style={[styles.childChipText, isActive && styles.childChipTextActive]}>
-                    {child.name.split(' ')[0]} ({child.grade}-{child.section})
-                  </Text>
-                  {isActive && <Text style={styles.childChipCheck}>✓</Text>}
-                </TouchableOpacity>
-              );
-            })}
+      {(() => {
+        const awaitingLinks = pendingLinks.filter((p) => (p.status || 'pending').toLowerCase() === 'pending');
+        const rejectedLinks = pendingLinks.filter((p) => ['rejected', 'revoked'].includes((p.status || '').toLowerCase()));
+        return (
+          <>
+            {(children.length > 1 || awaitingLinks.length > 0) && (
+              <View style={styles.childBarContainer}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.childBarScroll}>
+                  {children.map((child) => {
+                    const isActive = activeChild?.student_id === child.student_id;
+                    return (
+                      <TouchableOpacity
+                        key={child.student_id}
+                        style={[styles.childChip, isActive && styles.childChipActive]}
+                        onPress={() => onSelectChild && onSelectChild(child)}
+                        activeOpacity={0.8}
+                      >
+                        <View style={[styles.childChipDot, isActive && { backgroundColor: '#10B981' }]} />
+                        <Text style={[styles.childChipText, isActive && styles.childChipTextActive]}>
+                          {child.name.split(' ')[0]} ({child.grade}-{child.section})
+                        </Text>
+                        {isActive && <Text style={styles.childChipCheck}>✓</Text>}
+                      </TouchableOpacity>
+                    );
+                  })}
 
-            {pendingLinks.map((p) => (
-              <View key={p.link_id} style={styles.pendingChip}>
-                <Text style={styles.pendingChipText}>⏳ {p.student_name.split(' ')[0]} (Pending)</Text>
+                  {awaitingLinks.map((p) => (
+                    <View key={p.link_id} style={styles.pendingChip}>
+                      <Text style={styles.pendingChipText}>⏳ {p.student_name.split(' ')[0]} (Pending)</Text>
+                    </View>
+                  ))}
+
+                  <TouchableOpacity
+                    style={styles.addChildChip}
+                    onPress={onLinkChild}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.addChildChipText}>+ Link Child</Text>
+                  </TouchableOpacity>
+                </ScrollView>
+              </View>
+            )}
+
+            {/* Pending Approval Heads-Up Banner (only genuinely pending requests) */}
+            {awaitingLinks.length > 0 && (
+              <View style={styles.pendingAlertBanner}>
+                <Text style={{ fontSize: 18, marginRight: 8 }}>⏳</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.pendingAlertTitle}>
+                    {awaitingLinks.length === 1
+                      ? `Link request for Adm #${awaitingLinks[0].admission_no || '—'} is awaiting school approval`
+                      : `${awaitingLinks.length} child link requests awaiting school verification`}
+                  </Text>
+                  <Text style={styles.pendingAlertSub}>
+                    School office must verify before full records unlock. Once approved, it activates here automatically.
+                  </Text>
+                </View>
+              </View>
+            )}
+
+            {/* Rejected / Revoked Link Notice Banner with Dismiss */}
+            {rejectedLinks.map((rej) => (
+              <View key={rej.link_id} style={[styles.pendingAlertBanner, { backgroundColor: '#FEF2F2', borderColor: '#FECACA' }]}>
+                <Text style={{ fontSize: 18, marginRight: 8 }}>❌</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.pendingAlertTitle, { color: '#991B1B' }]}>
+                    Link request for Adm #{rej.admission_no || '—'} was {(rej.status || 'rejected').toLowerCase()}
+                  </Text>
+                  <Text style={[styles.pendingAlertSub, { color: '#B91C1C' }]}>
+                    {rej.rejection_reason || 'Please contact the school office for verification.'}
+                  </Text>
+                </View>
+                {onDismissRejectedLink && (
+                  <TouchableOpacity
+                    onPress={() => onDismissRejectedLink(rej.link_id)}
+                    style={{ paddingHorizontal: 10, paddingVertical: 6, backgroundColor: '#FEE2E2', borderRadius: 8, marginLeft: 8 }}
+                  >
+                    <Text style={{ fontSize: 11, fontWeight: '800', color: '#B91C1C' }}>Dismiss</Text>
+                  </TouchableOpacity>
+                )}
               </View>
             ))}
-
-            <TouchableOpacity
-              style={styles.addChildChip}
-              onPress={onLinkChild}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.addChildChipText}>+ Link Child</Text>
-            </TouchableOpacity>
-          </ScrollView>
-        </View>
-      )}
-
-      {/* Pending Approval Heads-Up Banner */}
-      {pendingLinks.length > 0 && (
-        <View style={styles.pendingAlertBanner}>
-          <Text style={{ fontSize: 18, marginRight: 8 }}>⏳</Text>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.pendingAlertTitle}>
-              {pendingLinks.length === 1
-                ? `Link request for ${pendingLinks[0].student_name} is awaiting school approval`
-                : `${pendingLinks.length} child link requests awaiting school verification`}
-            </Text>
-            <Text style={styles.pendingAlertSub}>
-              School office must verify before full records unlock. Once approved, it activates here automatically.
-            </Text>
-          </View>
-        </View>
-      )}
+          </>
+        );
+      })()}
 
       {/* ── 1. STUDENT PROFILE HEADER CARD ── */}
       <View style={styles.profileCard}>
@@ -252,7 +298,7 @@ export default function HomeScreen({
         </View>
       )}
 
-      {/* ── 2. VISUAL 4-METRIC KEY CARDS ── */}
+      {/* ── 2. VISUAL 4-METRIC KEY CARDS (2x2 GRID) ── */}
       <View style={styles.metricsGrid}>
         {/* Attendance Metric */}
         <TouchableOpacity
@@ -261,11 +307,15 @@ export default function HomeScreen({
           activeOpacity={0.8}
         >
           <View style={styles.metricTopRow}>
-            <Text style={styles.metricLabel}>Attendance</Text>
+            <Text style={styles.metricLabel} numberOfLines={1}>Attendance</Text>
             <View style={[styles.metricDot, { backgroundColor: '#10B981' }]} />
           </View>
-          <Text style={[styles.metricValue, { color: attRate === '--' ? '#94A3B8' : '#059669' }]}>{attRate === '--' ? '--' : `${attRate}%`}</Text>
-          <Text style={styles.metricSub}>{dailyDigest?.today_attendance?.status || (attRate === '--' ? 'Not Marked' : 'Overall Rate')}</Text>
+          <Text style={[styles.metricValue, { color: attRate === '--' ? '#94A3B8' : '#059669' }]} numberOfLines={1} adjustsFontSizeToFit>
+            {attRate === '--' ? '--' : `${attRate}%`}
+          </Text>
+          <Text style={styles.metricSub} numberOfLines={1}>
+            {dailyDigest?.today_attendance?.status || (attRate === '--' ? 'Not Marked' : 'Overall Rate')}
+          </Text>
         </TouchableOpacity>
 
         {/* Academic Score Metric */}
@@ -275,13 +325,13 @@ export default function HomeScreen({
           activeOpacity={0.8}
         >
           <View style={styles.metricTopRow}>
-            <Text style={styles.metricLabel}>Academic</Text>
+            <Text style={styles.metricLabel} numberOfLines={1}>Academic</Text>
             <Text style={styles.metricIcon}>📊</Text>
           </View>
-          <Text style={[styles.metricValue, { color: theme.colors.primary }]}>
+          <Text style={[styles.metricValue, { color: theme.colors.primary }]} numberOfLines={1} adjustsFontSizeToFit>
             {overallPct === '--' ? '--' : `${overallPct}%`}
           </Text>
-          <Text style={styles.metricSub}>Overall Score</Text>
+          <Text style={styles.metricSub} numberOfLines={1}>Overall Score</Text>
         </TouchableOpacity>
 
         {/* Active Homework */}
@@ -291,13 +341,13 @@ export default function HomeScreen({
           activeOpacity={0.8}
         >
           <View style={styles.metricTopRow}>
-            <Text style={styles.metricLabel}>Homework</Text>
+            <Text style={styles.metricLabel} numberOfLines={1}>Homework</Text>
             <Text style={styles.metricIcon}>📚</Text>
           </View>
-          <Text style={[styles.metricValue, { color: '#D97706' }]}>
+          <Text style={[styles.metricValue, { color: '#D97706' }]} numberOfLines={1} adjustsFontSizeToFit>
             {dailyDigest?.homework_count ?? 0}
           </Text>
-          <Text style={styles.metricSub}>Pending Review</Text>
+          <Text style={styles.metricSub} numberOfLines={1}>Pending Review</Text>
         </TouchableOpacity>
 
         {/* Fee Dues */}
@@ -307,22 +357,76 @@ export default function HomeScreen({
           activeOpacity={0.8}
         >
           <View style={styles.metricTopRow}>
-            <Text style={styles.metricLabel}>Fee Status</Text>
+            <Text style={styles.metricLabel} numberOfLines={1}>Fee Payable</Text>
             <Text style={styles.metricIcon}>💳</Text>
           </View>
-          <Text style={[styles.metricValue, {
-            color: dailyDigest?.pending_fee?.amount != null
-              ? ((dailyDigest.pending_fee.amount || 0) > 0 ? '#DC2626' : '#059669')
-              : '#94A3B8',
-            fontSize: 16,
-          }]}>
-            {dailyDigest?.pending_fee?.amount != null
-              ? ((dailyDigest.pending_fee.amount || 0) > 0 ? `₹${dailyDigest.pending_fee.amount}` : 'Cleared ✓')
-              : '--'}
-          </Text>
-          <Text style={styles.metricSub}>Current Term</Text>
+          {(() => {
+            const pf = dailyDigest?.pending_fee;
+            const payableNow = pf?.currently_payable_amount ?? pf?.amount;
+            const totalOut = pf?.total_outstanding ?? payableNow ?? 0;
+            const fines = pf?.accrued_fines ?? 0;
+            const displayAmt = payableNow != null ? payableNow : totalOut;
+            return (
+              <>
+                <Text style={[styles.metricValue, {
+                  color: pf != null
+                    ? (displayAmt > 0 ? '#DC2626' : '#059669')
+                    : '#94A3B8',
+                }]} numberOfLines={1} adjustsFontSizeToFit>
+                  {pf != null
+                    ? (displayAmt > 0 ? `₹${Number(displayAmt).toLocaleString('en-IN')}` : 'Cleared ✓')
+                    : '--'}
+                </Text>
+                <Text style={styles.metricSub} numberOfLines={1}>
+                  {pf == null
+                    ? 'Tap for ledger'
+                    : displayAmt > 0
+                      ? (fines > 0 ? `Incl. ₹${Number(fines).toLocaleString('en-IN')} fine` : 'Currently Payable')
+                      : (totalOut > 0 ? `₹${Number(totalOut).toLocaleString('en-IN')} upcoming` : (pf.academic_year || 'All Paid'))}
+                </Text>
+              </>
+            );
+          })()}
         </TouchableOpacity>
       </View>
+
+      {/* ── 2B. VIEW FULL PROGRESS CTA ── */}
+      {!!studentId && (
+        <TouchableOpacity
+          onPress={() => onNavigate && onNavigate('progress')}
+          activeOpacity={0.85}
+          style={{
+            backgroundColor: '#6550D9',
+            borderRadius: 14,
+            paddingVertical: 13,
+            paddingHorizontal: 16,
+            marginBottom: 14,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 8,
+            shadowColor: '#25234F',
+            shadowOpacity: 0.12,
+            shadowRadius: 8,
+            shadowOffset: { width: 0, height: 3 },
+            elevation: 2,
+          }}
+        >
+          <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '800' }}>
+            View Full Progress
+          </Text>
+          <View
+            style={{
+              width: 7,
+              height: 7,
+              borderTopWidth: 2,
+              borderRightWidth: 2,
+              borderColor: '#FFFFFF',
+              transform: [{ rotate: '45deg' }],
+            }}
+          />
+        </TouchableOpacity>
+      )}
 
       {/* ── 3. TODAY'S PULSE SNAPSHOT ── */}
       <View style={styles.pulseCard}>
@@ -792,49 +896,54 @@ const styles = StyleSheet.create({
   },
   metricsGrid: {
     flexDirection: 'row',
-    gap: 8,
-    marginBottom: 14,
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: 10,
+    marginBottom: 16,
   },
   metricCard: {
-    flex: 1,
+    width: '48.5%',
     backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    padding: 10,
+    borderRadius: 16,
+    padding: 14,
+    minHeight: 94,
+    justifyContent: 'space-between',
     borderWidth: 1,
     borderColor: '#E2E8F0',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.03,
-    shadowRadius: 3,
+    shadowOpacity: 0.04,
+    shadowRadius: 4,
     elevation: 1,
   },
   metricTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 4,
+    marginBottom: 6,
   },
   metricLabel: {
-    fontSize: 10,
+    fontSize: 11.5,
     fontWeight: '800',
-    color: '#94A3B8',
+    color: '#64748B',
     textTransform: 'uppercase',
+    letterSpacing: 0.4,
   },
   metricDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
+    width: 7,
+    height: 7,
+    borderRadius: 4,
   },
   metricIcon: {
-    fontSize: 11,
+    fontSize: 14,
   },
   metricValue: {
-    fontSize: 18,
+    fontSize: 22,
     fontWeight: '800',
-    marginBottom: 2,
+    marginBottom: 4,
   },
   metricSub: {
-    fontSize: 9.5,
+    fontSize: 11.5,
     color: '#64748B',
     fontWeight: '600',
   },

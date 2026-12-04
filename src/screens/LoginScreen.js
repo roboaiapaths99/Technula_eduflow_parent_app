@@ -14,12 +14,23 @@ export default function LoginScreen({ onLoginSuccess }) {
   const [selectedSchool, setSelectedSchool] = useState(null);
   const [schoolLoading, setSchoolLoading] = useState(true);
 
-  // Mobile OTP State
+  // Mobile OTP State (Registered Parent Login)
+  const [authMode, setAuthMode] = useState('registered'); // 'registered' | 'link_code' | 'access_request'
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [otpLoading, setOtpLoading] = useState(false);
   const [resendTimer, setResendTimer] = useState(0);
+
+  // Onboarding State (Link Code & Access Request)
+  const [parentName, setParentName] = useState('');
+  const [admissionNo, setAdmissionNo] = useState('');
+  const [relation, setRelation] = useState('Father');
+  const [linkCode, setLinkCode] = useState('');
+  const [accessReason, setAccessReason] = useState('');
+  const [onboardingOtpSent, setOnboardingOtpSent] = useState(false);
+  const [onboardingOtp, setOnboardingOtp] = useState('');
+  const [onboardingLoading, setOnboardingLoading] = useState(false);
 
   // First-time Primary Confirmation Modal State
   const [showConfirmModal, setShowConfirmModal] = useState(false);
@@ -111,7 +122,7 @@ export default function LoginScreen({ onLoginSuccess }) {
     try {
       const res = await parentApi.verifyMobileOtp(selectedSchool.id, cleanPhone, cleanOtp);
 
-      if (res.status === 'AUTHENTICATED') {
+      if (res.status === 'AUTHENTICATED' || res.status === 'PENDING_APPROVAL') {
         onLoginSuccess(res.user);
       } else if (res.status === 'NEED_PRIMARY_CONFIRMATION') {
         setDetectedStudents(res.students || []);
@@ -121,6 +132,95 @@ export default function LoginScreen({ onLoginSuccess }) {
       Alert.alert('Verification Failed', formatUserError(err, 'Invalid or expired OTP code.'));
     } finally {
       setOtpLoading(false);
+    }
+  };
+
+  // ── Onboarding Handlers (Link Code & Request Parent Access) ──
+  const _validatePhoneForOnboarding = () => {
+    const cleanPhone = phone.trim().replace(/[^0-9]/g, '').slice(-10);
+    if (cleanPhone.length !== 10 || !['6', '7', '8', '9'].includes(cleanPhone[0])) {
+      Alert.alert('Invalid Mobile', 'Please enter a valid 10-digit mobile number starting with 6, 7, 8, or 9.');
+      return null;
+    }
+    if (/^(\d)\1{9}$/.test(cleanPhone) || ['1234567890', '0123456789', '9876543210'].includes(cleanPhone) || new Set(cleanPhone).size < 3) {
+      Alert.alert('Invalid Mobile', 'Please enter a genuine mobile number.');
+      return null;
+    }
+    return cleanPhone;
+  };
+
+  const handleSendOnboardingOtp = async () => {
+    const cleanPhone = _validatePhoneForOnboarding();
+    if (!cleanPhone) return;
+    if (!parentName.trim() || parentName.trim().length < 2) {
+      Alert.alert('Required', 'Please enter your full name.');
+      return;
+    }
+    if (!admissionNo.trim()) {
+      Alert.alert('Required', "Please enter your child's admission number.");
+      return;
+    }
+    if (authMode === 'link_code' && !linkCode.trim()) {
+      Alert.alert('Required', 'Please enter the Parent Link Code provided by the school.');
+      return;
+    }
+    if (authMode === 'access_request' && (!accessReason.trim() || accessReason.trim().length < 3)) {
+      Alert.alert('Required', 'Please enter a brief reason for requesting parent access.');
+      return;
+    }
+    setOnboardingLoading(true);
+    try {
+      const res = await parentApi.sendOnboardingOtp(selectedSchool.id, cleanPhone, authMode);
+      setOnboardingOtpSent(true);
+      setResendTimer(60);
+      Alert.alert('Verification Code Sent', res.message || 'Please enter the 6-digit OTP sent to your mobile number.');
+    } catch (err) {
+      Alert.alert('OTP Error', formatUserError(err, 'Unable to send verification code.'));
+    } finally {
+      setOnboardingLoading(false);
+    }
+  };
+
+  const handleSubmitOnboarding = async () => {
+    const cleanPhone = _validatePhoneForOnboarding();
+    if (!cleanPhone) return;
+    const cleanOtp = onboardingOtp.trim();
+    if (!cleanOtp || cleanOtp.length < 4) {
+      Alert.alert('Required', 'Please enter the 6-digit verification OTP.');
+      return;
+    }
+
+    setOnboardingLoading(true);
+    try {
+      if (authMode === 'link_code') {
+        const res = await parentApi.verifyLinkCodeOnboarding({
+          school_id: selectedSchool.id,
+          phone: cleanPhone,
+          otp: cleanOtp,
+          parent_name: parentName.trim(),
+          admission_no: admissionNo.trim(),
+          relation,
+          link_code: linkCode.trim().toUpperCase(),
+        });
+        Alert.alert('Child Linked! 🎉', res.message || 'Your account has been verified and linked.');
+        onLoginSuccess(res.user);
+      } else {
+        const res = await parentApi.submitParentAccessRequest({
+          school_id: selectedSchool.id,
+          phone: cleanPhone,
+          otp: cleanOtp,
+          parent_name: parentName.trim(),
+          admission_no: admissionNo.trim(),
+          relation,
+          reason: accessReason.trim(),
+        });
+        Alert.alert('Request Submitted ⏳', res.message || 'Your request is awaiting school administrator approval.');
+        onLoginSuccess(res.user);
+      }
+    } catch (err) {
+      Alert.alert('Verification Failed', formatUserError(err, 'Could not complete verification.'));
+    } finally {
+      setOnboardingLoading(false);
     }
   };
 
@@ -192,13 +292,44 @@ export default function LoginScreen({ onLoginSuccess }) {
           </TouchableOpacity>
         </View>
 
-        {/* ── MOBILE OTP LOGIN (DEDICATED FOR PARENTS) ── */}
+        {/* ── 3-OPTION ONBOARDING & AUTH SELECTOR ── */}
+        <View style={styles.modeSelectorRow}>
+          {[
+            { id: 'registered', label: 'Registered Login', icon: '📱' },
+            { id: 'link_code', label: 'Use Link Code', icon: '🔑' },
+            { id: 'access_request', label: 'Request Access', icon: '📝' },
+          ].map((opt) => {
+            const active = authMode === opt.id;
+            return (
+              <TouchableOpacity
+                key={opt.id}
+                style={[styles.modeTabBtn, active && styles.modeTabBtnActive]}
+                onPress={() => {
+                  setAuthMode(opt.id);
+                  setOtpSent(false);
+                  setOnboardingOtpSent(false);
+                  setOtp('');
+                  setOnboardingOtp('');
+                }}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.modeTabIcon}>{opt.icon}</Text>
+                <Text style={[styles.modeTabText, active && styles.modeTabTextActive]} numberOfLines={2}>
+                  {opt.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        {/* ── OPTION 1: REGISTERED PARENT MOBILE OTP LOGIN ── */}
+        {authMode === 'registered' && (
         <View style={styles.card}>
           <View style={styles.cardHeaderRow}>
             <View>
-              <Text style={styles.cardHeader}>Parent Mobile Login</Text>
+              <Text style={styles.cardHeader}>Login with Registered Mobile</Text>
               <Text style={styles.cardSub}>
-                Enter your registered mobile number to receive your secure OTP code.
+                Enter your school-registered mobile number to receive your secure OTP code.
               </Text>
             </View>
           </View>
@@ -214,12 +345,13 @@ export default function LoginScreen({ onLoginSuccess }) {
                 style={styles.phoneInput}
                 value={phone}
                 onChangeText={(val) => {
-                  setPhone(val);
+                  const digitsOnly = String(val || '').replace(/\D/g, '').slice(0, 10);
+                  setPhone(digitsOnly);
                   if (otpSent) setOtpSent(false);
                 }}
-                placeholder="98765 43210"
+                keyboardType="number-pad"
+                placeholder="9876543210"
                 placeholderTextColor="#94A3B8"
-                keyboardType="phone-pad"
                 maxLength={10}
                 editable={!otpLoading}
               />
@@ -281,6 +413,171 @@ export default function LoginScreen({ onLoginSuccess }) {
             </TouchableOpacity>
           )}
         </View>
+        )}
+
+        {/* ── OPTION 2 & 3: LINK WITH CODE / REQUEST PARENT ACCESS ── */}
+        {(authMode === 'link_code' || authMode === 'access_request') && (
+        <View style={styles.card}>
+          <View style={styles.cardHeaderRow}>
+            <Text style={styles.cardHeader}>
+              {authMode === 'link_code' ? 'Link Child Using Parent Link Code' : 'Request Parent Access'}
+            </Text>
+            <Text style={styles.cardSub}>
+              {authMode === 'link_code'
+                ? 'Verify your mobile number via OTP and enter the Parent Link Code issued by your school.'
+                : 'No link code yet? Verify your mobile number via OTP and submit an access request for admin approval.'}
+            </Text>
+          </View>
+
+          <View style={styles.fieldGroup}>
+            <Text style={styles.fieldLabel}>YOUR FULL NAME *</Text>
+            <TextInput
+              style={styles.textInput}
+              value={parentName}
+              onChangeText={setParentName}
+              placeholder="e.g. Priya Sharma"
+              placeholderTextColor="#94A3B8"
+              editable={!onboardingLoading}
+            />
+          </View>
+
+          <View style={styles.fieldGroup}>
+            <Text style={styles.fieldLabel}>MOBILE NUMBER (OTP VERIFICATION) *</Text>
+            <View style={styles.phoneInputRow}>
+              <View style={styles.countryCode}>
+                <Text style={styles.countryCodeText}>🇮🇳 +91</Text>
+              </View>
+              <TextInput
+                style={styles.phoneInput}
+                value={phone}
+                onChangeText={(val) => {
+                  const digitsOnly = String(val || '').replace(/\D/g, '').slice(0, 10);
+                  setPhone(digitsOnly);
+                  if (onboardingOtpSent) setOnboardingOtpSent(false);
+                }}
+                keyboardType="number-pad"
+                placeholder="9876543210"
+                placeholderTextColor="#94A3B8"
+                maxLength={10}
+                editable={!onboardingLoading}
+              />
+            </View>
+          </View>
+
+          <View style={styles.fieldGroup}>
+            <Text style={styles.fieldLabel}>STUDENT ADMISSION NUMBER *</Text>
+            <TextInput
+              style={styles.textInput}
+              value={admissionNo}
+              onChangeText={setAdmissionNo}
+              placeholder="e.g. ADM-2025-104"
+              placeholderTextColor="#94A3B8"
+              autoCapitalize="characters"
+              editable={!onboardingLoading}
+            />
+          </View>
+
+          <View style={styles.fieldGroup}>
+            <Text style={styles.fieldLabel}>RELATIONSHIP *</Text>
+            <View style={styles.relationRow}>
+              {['Father', 'Mother', 'Guardian'].map((rel) => (
+                <TouchableOpacity
+                  key={rel}
+                  style={[styles.relationChip, relation === rel && styles.relationChipActive]}
+                  onPress={() => setRelation(rel)}
+                >
+                  <Text style={[styles.relationChipText, relation === rel && styles.relationChipTextActive]}>
+                    {rel}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+
+          {authMode === 'link_code' ? (
+            <View style={styles.fieldGroup}>
+              <Text style={styles.fieldLabel}>PARENT LINK CODE *</Text>
+              <TextInput
+                style={[styles.textInput, { letterSpacing: 2, fontWeight: '800' }]}
+                value={linkCode}
+                onChangeText={(v) => setLinkCode(v.toUpperCase())}
+                placeholder="e.g. STU-A3X7K9"
+                placeholderTextColor="#94A3B8"
+                autoCapitalize="characters"
+                editable={!onboardingLoading}
+              />
+            </View>
+          ) : (
+            <View style={styles.fieldGroup}>
+              <Text style={styles.fieldLabel}>REASON FOR REQUESTING ACCESS *</Text>
+              <TextInput
+                style={[styles.textInput, { minHeight: 72, textAlignVertical: 'top' }]}
+                value={accessReason}
+                onChangeText={setAccessReason}
+                placeholder="e.g. Updated personal mobile number / Secondary guardian"
+                placeholderTextColor="#94A3B8"
+                multiline
+                editable={!onboardingLoading}
+              />
+            </View>
+          )}
+
+          {onboardingOtpSent && (
+            <View style={styles.fieldGroup}>
+              <View style={styles.otpHeaderRow}>
+                <Text style={styles.fieldLabel}>6-DIGIT VERIFICATION OTP</Text>
+                {resendTimer > 0 ? (
+                  <Text style={styles.timerText}>Resend in {resendTimer}s</Text>
+                ) : (
+                  <TouchableOpacity onPress={handleSendOnboardingOtp} disabled={onboardingLoading}>
+                    <Text style={styles.resendLink}>Resend OTP</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+              <TextInput
+                style={styles.otpInput}
+                value={onboardingOtp}
+                onChangeText={setOnboardingOtp}
+                placeholder="Enter 6-digit OTP"
+                placeholderTextColor="#94A3B8"
+                keyboardType="number-pad"
+                maxLength={6}
+                editable={!onboardingLoading}
+              />
+            </View>
+          )}
+
+          {!onboardingOtpSent ? (
+            <TouchableOpacity
+              style={styles.primaryButton}
+              onPress={handleSendOnboardingOtp}
+              disabled={onboardingLoading}
+              activeOpacity={0.85}
+            >
+              {onboardingLoading ? (
+                <ActivityIndicator color="#FFFFFF" size="small" />
+              ) : (
+                <Text style={styles.primaryButtonText}>Send Verification OTP →</Text>
+              )}
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={styles.verifyButton}
+              onPress={handleSubmitOnboarding}
+              disabled={onboardingLoading}
+              activeOpacity={0.85}
+            >
+              {onboardingLoading ? (
+                <ActivityIndicator color="#FFFFFF" size="small" />
+              ) : (
+                <Text style={styles.verifyButtonText}>
+                  {authMode === 'link_code' ? 'Verify OTP & Link Child ✓' : 'Verify OTP & Submit Request ✓'}
+                </Text>
+              )}
+            </TouchableOpacity>
+          )}
+        </View>
+        )}
 
         {/* Security Trust & Legal Compliance Footer */}
         <View style={styles.trustFooter}>
@@ -723,5 +1020,76 @@ const styles = StyleSheet.create({
     color: '#64748B',
     fontSize: 13,
     fontWeight: '600',
+  },
+  modeSelectorRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 14,
+  },
+  modeTabBtn: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modeTabBtnActive: {
+    borderColor: theme.colors.primary,
+    backgroundColor: '#EFF6FF',
+  },
+  modeTabIcon: {
+    fontSize: 16,
+    marginBottom: 3,
+  },
+  modeTabText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#475569',
+    textAlign: 'center',
+  },
+  modeTabTextActive: {
+    color: theme.colors.primary,
+    fontWeight: '800',
+  },
+  textInput: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1.5,
+    borderColor: '#CBD5E1',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#0A2540',
+  },
+  relationRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  relationChip: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+  },
+  relationChipActive: {
+    borderColor: theme.colors.primary,
+    backgroundColor: '#EFF6FF',
+  },
+  relationChipText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  relationChipTextActive: {
+    color: theme.colors.primary,
+    fontWeight: '800',
   },
 });

@@ -12,20 +12,24 @@ export default function ReportCardScreen({ user = {}, activeChild = null } = {})
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
   const [report, setReport] = useState(null);
+  const [examsList, setExamsList] = useState([]);
+  const [selectedExamId, setSelectedExamId] = useState('latest');
   const [examSheets, setExamSheets] = useState([]);
   const [selectedSheet, setSelectedSheet] = useState(null);
 
   const studentId = activeChild?.student_id;
 
-  const loadData = async () => {
+  const loadData = async (examIdOverride = selectedExamId) => {
     if (!studentId) {
       setLoading(false);
       return;
     }
     try {
       setError(null);
-      const [reportRes, sheetsRes] = await Promise.allSettled([
-        parentApi.getReportCard(studentId, 'latest'),
+      const targetExamId = examIdOverride || 'latest';
+      const [reportRes, overviewRes, sheetsRes] = await Promise.allSettled([
+        parentApi.getReportCard(studentId, targetExamId),
+        parentApi.getChildOverview(studentId),
         user?.id ? parentApi.getStudentExamSheets(studentId, user.id) : Promise.resolve({ sheets: [] }),
       ]);
 
@@ -33,6 +37,11 @@ export default function ReportCardScreen({ user = {}, activeChild = null } = {})
         setReport(reportRes.value);
       } else {
         console.log('Report card notice:', reportRes.reason);
+      }
+
+      if (overviewRes.status === 'fulfilled') {
+        const publishedExams = overviewRes.value?.exams || [];
+        setExamsList(publishedExams);
       }
 
       if (sheetsRes.status === 'fulfilled') {
@@ -47,8 +56,15 @@ export default function ReportCardScreen({ user = {}, activeChild = null } = {})
   };
 
   useEffect(() => {
-    loadData();
+    setSelectedExamId('latest');
+    loadData('latest');
   }, [studentId]);
+
+  const handleSelectExam = async (examId) => {
+    setSelectedExamId(examId);
+    setLoading(true);
+    await loadData(examId);
+  };
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -121,11 +137,57 @@ export default function ReportCardScreen({ user = {}, activeChild = null } = {})
   const overallPct = totalMax > 0 ? ((totalObtained / totalMax) * 100).toFixed(1) : 0;
 
   return (
-    <ScrollView
+      <ScrollView
       style={styles.container}
       contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
     >
+      {/* Published Exam Selector */}
+      {examsList.length > 0 && (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 8, paddingBottom: 12 }}
+        >
+          <TouchableOpacity
+            onPress={() => handleSelectExam('latest')}
+            style={{
+              paddingHorizontal: 14,
+              paddingVertical: 7,
+              borderRadius: 20,
+              backgroundColor: selectedExamId === 'latest' ? theme.colors.primary : '#FFFFFF',
+              borderWidth: 1,
+              borderColor: selectedExamId === 'latest' ? theme.colors.primary : '#E2E8F0',
+            }}
+          >
+            <Text style={{ fontSize: 12, fontWeight: '700', color: selectedExamId === 'latest' ? '#FFFFFF' : theme.colors.textSecondary }}>
+              Latest
+            </Text>
+          </TouchableOpacity>
+          {examsList.map((ex) => {
+            const isSel = selectedExamId === ex.exam_id;
+            return (
+              <TouchableOpacity
+                key={ex.exam_id}
+                onPress={() => handleSelectExam(ex.exam_id)}
+                style={{
+                  paddingHorizontal: 14,
+                  paddingVertical: 7,
+                  borderRadius: 20,
+                  backgroundColor: isSel ? theme.colors.primary : '#FFFFFF',
+                  borderWidth: 1,
+                  borderColor: isSel ? theme.colors.primary : '#E2E8F0',
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '700', color: isSel ? '#FFFFFF' : theme.colors.textSecondary }}>
+                  {ex.exam_name}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+      )}
+
       {/* Report Card Paper */}
       <View style={styles.cardPaper}>
         {/* School Header */}
@@ -172,14 +234,34 @@ export default function ReportCardScreen({ user = {}, activeChild = null } = {})
             <Text style={[styles.th, { flex: 1, textAlign: 'center' }]}>Grade</Text>
           </View>
 
-          {marks.map((m, idx) => (
-            <View key={idx} style={[styles.tableRow, idx % 2 === 1 && styles.tableRowAlt]}>
-              <Text style={[styles.tdSubject, { flex: 2 }]}>{m.subject_name || m.subject}</Text>
+          {marks.map((m, idx) => {
+            const maxM = Number(m.max_marks || m.max || 100);
+            const obtM = Number(m.marks_obtained ?? m.marks ?? 0);
+            const pct = maxM > 0 ? (obtM / maxM) * 100 : 0;
+            const gradeStr = (m.grade_letter || m.grade || 'A').toUpperCase();
+            const isFailed = m.is_passed === false || gradeStr === 'F' || (m.passing_marks != null && obtM < Number(m.passing_marks)) || pct < 33;
+            return (
+            <View key={idx} style={[
+              styles.tableRow,
+              idx % 2 === 1 && styles.tableRowAlt,
+              isFailed && { backgroundColor: '#FEF2F2', borderLeftWidth: 3, borderLeftColor: '#DC2626' },
+            ]}>
+              <View style={{ flex: 2 }}>
+                <Text style={[styles.tdSubject, isFailed && { color: '#DC2626', fontWeight: '800' }]}>
+                  {m.subject_name || m.subject}
+                </Text>
+                {isFailed && (
+                  <Text style={{ fontSize: 10, fontWeight: '800', color: '#DC2626', marginTop: 2 }}>
+                    ⚠️ Requires Attention
+                  </Text>
+                )}
+              </View>
               <Text style={[styles.td, { flex: 1, textAlign: 'center' }]}>{m.max_marks || m.max}</Text>
-              <Text style={[styles.tdBold, { flex: 1, textAlign: 'center' }]}>{m.marks_obtained || m.marks}</Text>
-              <Text style={[styles.tdGrade, { flex: 1, textAlign: 'center' }]}>{m.grade_letter || m.grade || 'A'}</Text>
+              <Text style={[styles.tdBold, { flex: 1, textAlign: 'center' }, isFailed && { color: '#DC2626' }]}>{m.marks_obtained ?? m.marks}</Text>
+              <Text style={[styles.tdGrade, { flex: 1, textAlign: 'center' }, isFailed && { color: '#DC2626', fontWeight: '800' }]}>{m.grade_letter || m.grade || 'A'}</Text>
             </View>
-          ))}
+            );
+          })}
 
           {/* Grand Total */}
           <View style={styles.totalRow}>
@@ -224,11 +306,15 @@ export default function ReportCardScreen({ user = {}, activeChild = null } = {})
         <View style={{ marginTop: 12, gap: 12 }}>
           {marks.map((m, idx) => {
             const pct = m.max_marks > 0 ? Math.round((m.marks_obtained / m.max_marks) * 100) : 0;
-            const barColor = pct >= 80 ? '#10B981' : pct >= 65 ? theme.colors.primary : '#F59E0B';
+            const gradeStr = (m.grade_letter || m.grade || '').toUpperCase();
+            const isFailed = m.is_passed === false || gradeStr === 'F' || (m.passing_marks != null && m.marks_obtained < m.passing_marks) || pct < 33;
+            const barColor = isFailed ? '#DC2626' : (pct >= 80 ? '#10B981' : pct >= 65 ? theme.colors.primary : '#F59E0B');
             return (
               <View key={idx} style={styles.barItem}>
                 <View style={styles.barLabelRow}>
-                  <Text style={styles.barSubject}>{m.subject_name || m.subject}</Text>
+                  <Text style={[styles.barSubject, isFailed && { color: '#DC2626', fontWeight: '800' }]}>
+                    {m.subject_name || m.subject}{isFailed ? ' (Requires Attention)' : ''}
+                  </Text>
                   <Text style={[styles.barPct, { color: barColor }]}>
                     {m.marks_obtained}/{m.max_marks} ({pct}%)
                   </Text>

@@ -79,7 +79,7 @@ export default function DatesheetScreen({ user, activeChild }) {
               onPress={() => setActiveSheetIndex(idx)}
             >
               <Text style={[styles.examTabText, activeSheetIndex === idx && styles.examTabTextActive]}>
-                {ds.exam_title || `Exam #${idx + 1}`}
+                {ds.exam_title || ds.title || `Exam #${idx + 1}`}
               </Text>
             </TouchableOpacity>
           ))}
@@ -103,10 +103,15 @@ export default function DatesheetScreen({ user, activeChild }) {
             {/* Sheet Banner */}
             <View style={styles.sheetHeader}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.sheetTitle}>{currentSheet.exam_title}</Text>
+                <Text style={styles.sheetTitle}>{currentSheet.exam_title || currentSheet.title}</Text>
                 <Text style={styles.sheetMeta}>
-                  Academic Term: {currentSheet.academic_term || 'Current'} • Session: {currentSheet.session_year || '2025-26'}
+                  Academic Term: {currentSheet.academic_term || 'Current'} • Session: {currentSheet.session_year || currentSheet.academic_year || '2025-26'}
                 </Text>
+                {currentSheet.published_at && (
+                  <Text style={[styles.sheetMeta, { marginTop: 3, color: '#a5b4fc' }]}>
+                    Published: {new Date(currentSheet.published_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
+                  </Text>
+                )}
               </View>
               {currentSheet.pdf_url && (
                 <TouchableOpacity

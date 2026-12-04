@@ -63,6 +63,36 @@ export default function GatePassScreen({ user, activeChild }) {
       Alert.alert('Invalid Name', 'Please provide a genuine, real name for the pickup person.');
       return;
     }
+    let resolvedDepartureIso = new Date(Date.now() + 30 * 60000).toISOString();
+    const rawDep = (departureTime || '').trim();
+    if (rawDep) {
+      let parsedDate = null;
+      const timeMatch = rawDep.match(/^(\d{1,2})[:.](\d{2})(?:\s*(AM|PM))?$/i);
+      if (timeMatch) {
+        let hrs = parseInt(timeMatch[1], 10);
+        const mins = parseInt(timeMatch[2], 10);
+        const meridiem = timeMatch[3]?.toUpperCase();
+        if (meridiem === 'PM' && hrs < 12) hrs += 12;
+        if (meridiem === 'AM' && hrs === 12) hrs = 0;
+        if (hrs >= 0 && hrs <= 23 && mins >= 0 && mins <= 59) {
+          parsedDate = new Date();
+          parsedDate.setHours(hrs, mins, 0, 0);
+        }
+      } else {
+        const tryDt = new Date(rawDep);
+        if (!isNaN(tryDt.getTime())) parsedDate = tryDt;
+      }
+      if (!parsedDate) {
+        Alert.alert('Invalid Time', 'Please enter a valid time such as "02:30 PM" or "14:30".');
+        return;
+      }
+      if (parsedDate.getTime() < Date.now() - 60000) {
+        Alert.alert('Invalid Time', 'Departure time cannot be before the current time. Please enter current or future time.');
+        return;
+      }
+      resolvedDepartureIso = parsedDate.toISOString();
+    }
+
     try {
       setSubmitting(true);
       const payload = {
@@ -71,7 +101,7 @@ export default function GatePassScreen({ user, activeChild }) {
         reason_category: reasonCategory,
         reason: reasonDetails,
         authorized_pickup_person: pickupPerson,
-        departure_time: departureTime || new Date(Date.now() + 30 * 60000).toISOString(),
+        departure_time: resolvedDepartureIso,
         expected_return_time: expectedReturnTime || null,
         school_id: activeChild.school_id || user.school_id
       };

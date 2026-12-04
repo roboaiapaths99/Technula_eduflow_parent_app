@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import { theme } from '../theme';
 import { parentApi, getApiBase, formatUserError, isPlanRestrictedError } from '../api';
+import { useRealtimeRefresh } from '../realtime';
 import FeatureUnavailableCard from '../components/FeatureUnavailableCard';
 
 export default function HomeworkScreen({ user = {}, activeChild = null } = {}) {
@@ -12,6 +13,7 @@ export default function HomeworkScreen({ user = {}, activeChild = null } = {}) {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
   const [homework, setHomework] = useState([]);
+  const [uploadingId, setUploadingId] = useState(null);
 
   const studentId = activeChild?.student_id;
 
@@ -31,7 +33,72 @@ export default function HomeworkScreen({ user = {}, activeChild = null } = {}) {
 
   useEffect(() => { loadData(); }, [studentId]);
 
+  useRealtimeRefresh(['homework'], () => {
+    if (studentId) loadData();
+  });
+
   const onRefresh = () => { setRefreshing(true); loadData(); };
+
+  const handleUploadHomework = async (hw) => {
+    if (!studentId) return;
+    try {
+      let DocumentPicker = null;
+      try {
+        DocumentPicker = require('expo-document-picker');
+      } catch {
+        DocumentPicker = null;
+      }
+
+      if (!DocumentPicker || !DocumentPicker.getDocumentAsync) {
+        Alert.alert('Upload Unavailable', 'Document picker is not available in this build.');
+        return;
+      }
+
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['application/pdf', 'image/*'],
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+
+      if (result.canceled || !result.assets || result.assets.length === 0) {
+        return;
+      }
+
+      const asset = result.assets[0];
+      let fileName = asset.name || asset.uri.split('/').pop() || 'homework';
+      const rawExt = fileName.includes('.') ? fileName.split('.').pop().toLowerCase() : '';
+      const mime = (asset.mimeType || '').toLowerCase();
+
+      const allowedExts = ['pdf', 'jpg', 'jpeg', 'png', 'gif', 'webp'];
+      const mimeToExt = {
+        'application/pdf': 'pdf',
+        'image/jpeg': 'jpg',
+        'image/jpg': 'jpg',
+        'image/png': 'png',
+        'image/gif': 'gif',
+        'image/webp': 'webp',
+      };
+      const isAllowedMime = mime === 'application/pdf' || mime.startsWith('image/');
+      if (!allowedExts.includes(rawExt) && !isAllowedMime) {
+        Alert.alert('Invalid File Type', 'Only PDF and image files (.pdf, .jpg, .png, .webp) are allowed.');
+        return;
+      }
+
+      const resolvedExt = allowedExts.includes(rawExt) ? rawExt : (mimeToExt[mime] || 'jpg');
+      if (!allowedExts.includes(rawExt)) {
+        fileName = `${fileName}.${resolvedExt}`;
+      }
+      const finalMime = (mime === 'image/jpg' ? 'image/jpeg' : mime) || (resolvedExt === 'pdf' ? 'application/pdf' : `image/${resolvedExt === 'jpg' ? 'jpeg' : resolvedExt}`);
+      setUploadingId(hw.id);
+      await parentApi.submitHomework(hw.id, studentId, asset.uri, fileName, finalMime);
+      Alert.alert('Submitted', 'Homework uploaded and automatically submitted!');
+      await loadData();
+    } catch (e) {
+      Alert.alert('Upload Failed', formatUserError(e, 'Could not upload homework file.'));
+    } finally {
+      setUploadingId(null);
+    }
+  };
 
   const getPriorityColor = (priority) => {
     switch ((priority || '').toLowerCase()) {
@@ -133,12 +200,12 @@ export default function HomeworkScreen({ user = {}, activeChild = null } = {}) {
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
                   {hw.submission_status && (
                     <View style={[styles.submissionPill, {
-                      backgroundColor: hw.submission_status === 'Submitted' ? theme.colors.emeraldLight : (hw.submission_status === 'Overdue' ? theme.colors.roseLight : theme.colors.amberLight)
+                      backgroundColor: (hw.submission_status === 'Submitted' || hw.submission_status === 'Approved') ? theme.colors.emeraldLight : (hw.submission_status === 'Overdue' ? theme.colors.roseLight : theme.colors.amberLight)
                     }]}>
                       <Text style={[styles.submissionText, {
-                        color: hw.submission_status === 'Submitted' ? theme.colors.emerald : (hw.submission_status === 'Overdue' ? theme.colors.rose : theme.colors.amber)
+                        color: (hw.submission_status === 'Submitted' || hw.submission_status === 'Approved') ? theme.colors.emerald : (hw.submission_status === 'Overdue' ? theme.colors.rose : theme.colors.amber)
                       }]}>
-                        {hw.submission_status === 'Submitted' ? '✓ Submitted' : (hw.submission_status === 'Overdue' ? '⚠️ Overdue' : '⏳ Pending Submission')}
+                        {hw.submission_status === 'Approved' ? '🎉 Approved' : (hw.submission_status === 'Submitted' ? '✓ Submitted' : (hw.submission_status === 'Overdue' ? '⚠️ Overdue' : '⏳ Pending Submission'))}
                       </Text>
                     </View>
                   )}
@@ -173,6 +240,49 @@ export default function HomeworkScreen({ user = {}, activeChild = null } = {}) {
                     <Text style={styles.attachmentBtnText}>📎 View Worksheet / Assignment Document</Text>
                   </TouchableOpacity>
                 ) : null}
+
+                {hw.submission_file_url ? (
+                  <TouchableOpacity
+                    style={[styles.attachmentBtn, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}
+                    onPress={() => {
+                      const fullUrl = hw.submission_file_url.startsWith('http')
+                        ? hw.submission_file_url
+                        : `${getApiBase()}${hw.submission_file_url}`;
+                      Linking.openURL(fullUrl).catch(() => Alert.alert('Cannot Open', 'Could not open submitted file.'));
+                    }}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={[styles.attachmentBtnText, { color: theme.colors.emerald }]}>
+                      ✓ View Submitted File: {hw.submission_file_name || 'Homework Submission'}
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+
+                {hw.submission_mode === 'MANUAL_IN_SCHOOL' ? (
+                  <View style={[styles.attachmentBtn, { backgroundColor: '#FEF3C7', borderColor: '#FDE68A' }]}>
+                    <Text style={[styles.attachmentBtnText, { color: '#92400E' }]}>
+                      🏫 In-School Submission (Submit directly to teacher)
+                    </Text>
+                  </View>
+                ) : (
+                  <TouchableOpacity
+                    style={[
+                      styles.uploadBtn,
+                      uploadingId === hw.id && { opacity: 0.65 },
+                    ]}
+                    disabled={uploadingId === hw.id}
+                    onPress={() => handleUploadHomework(hw)}
+                    activeOpacity={0.75}
+                  >
+                    <Text style={styles.uploadBtnText}>
+                      {uploadingId === hw.id
+                        ? 'Uploading & Submitting...'
+                        : (['SUBMITTED', 'LATE', 'GRADED', 'APPROVED'].includes(hw.status)
+                          ? '📤 Re-upload Homework (PDF / Image)'
+                          : '📤 Upload Homework (PDF / Image Only)')}
+                    </Text>
+                  </TouchableOpacity>
+                )}
 
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
                   <Text style={styles.teacherName}>
@@ -236,6 +346,20 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: theme.colors.primary,
+  },
+  uploadBtn: {
+    backgroundColor: theme.colors.primary,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 10,
+  },
+  uploadBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   teacherName: { fontSize: 11, color: theme.colors.textMuted, fontWeight: '600' },
   remarksBox: {

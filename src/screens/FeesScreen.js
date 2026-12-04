@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, RefreshControl,
-  ActivityIndicator, TouchableOpacity, Modal, TextInput, Linking, Alert, Image
+  ActivityIndicator, TouchableOpacity, Modal, TextInput, Linking, Alert, Image, Share
 } from 'react-native';
 import { theme } from '../theme';
 import { parentApi, getApiBase, formatUserError, isPlanRestrictedError } from '../api';
@@ -23,6 +23,9 @@ export default function FeesScreen({ user = {}, activeChild = null } = {}) {
   const [paying, setPaying] = useState(false);
 
   // Verified Receipt Modal
+  const [receiptVisible, setReceiptVisible] = useState(false);
+  const [receiptLoading, setReceiptLoading] = useState(false);
+  const [receiptError, setReceiptError] = useState(null);
   const [receiptModal, setReceiptModal] = useState(null);
 
   const studentId = activeChild?.student_id;
@@ -35,7 +38,7 @@ export default function FeesScreen({ user = {}, activeChild = null } = {}) {
       setError(null);
       const [duesRes, configRes] = await Promise.all([
         parentApi.getStudentFeeDues(studentId),
-        schoolId ? fetch(`${getApiBase()}/fees/config?school_id=${schoolId}`).then(r => r.json()).catch(() => null) : null
+        schoolId ? parentApi.getFeeConfig(schoolId).catch(() => null) : Promise.resolve(null),
       ]);
       setDues(duesRes);
       setSchoolConfig(configRes);
@@ -47,14 +50,29 @@ export default function FeesScreen({ user = {}, activeChild = null } = {}) {
     }
   };
 
-  useEffect(() => { loadData(); }, [studentId]);
+  useEffect(() => {
+    setDues(null);
+    setReceiptVisible(false);
+    setReceiptModal(null);
+    setReceiptError(null);
+    setShowCheckout(false);
+    setSelectedItem(null);
+    setError(null);
+    setLoading(true);
+    loadData();
+  }, [studentId]);
 
   const onRefresh = () => { setRefreshing(true); loadData(); };
 
   const handleStartPayment = (item = null) => {
+    const summaryPayable = dues?.summary?.currently_payable_amount ?? dues?.summary?.total_balance_outstanding ?? 0;
+    const dueVal = item ? Number(item.net_due ?? 0) : Number(summaryPayable);
+    if (dueVal <= 0) {
+      Alert.alert('No Payable Balance', 'This installment has no outstanding payable balance.');
+      return;
+    }
     setSelectedItem(item);
-    const amountToPay = item ? String(item.balance || item.base_amount || 0) : String(totalDue);
-    setPayAmount(amountToPay);
+    setPayAmount(String(dueVal));
     setUserUtr('');
     setShowCheckout(true);
   };
@@ -75,26 +93,31 @@ export default function FeesScreen({ user = {}, activeChild = null } = {}) {
       const orderRef = `ORD-${Date.now()}-${studentId.slice(0, 4)}`;
       const utrRef = userUtr.trim();
 
-      const res = await fetch(`${getApiBase()}/fees/orders/verify`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          school_id: schoolId,
-          student_id: studentId,
-          amount: num,
-          order_ref: orderRef,
-          utr_ref: utrRef,
-          fee_structure_id: selectedItem?.structure_id || 'ad_hoc',
-        }),
+      const data = await parentApi.verifyFeeOrder({
+        school_id: schoolId,
+        student_id: studentId,
+        amount: num,
+        order_ref: orderRef,
+        utr_ref: utrRef,
+        payment_mode: paymentMode,
+        fee_structure_id: selectedItem?.structure_id || 'ad_hoc',
+        academic_year: dues?.academic_year || undefined,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || 'Payment recording failed');
 
       setShowCheckout(false);
 
-      // Load generated receipt
-      const rRes = await fetch(`${getApiBase()}/fees/receipts/${encodeURIComponent(data.receipt_no)}`).then(r => r.json());
-      setReceiptModal(rRes);
+      if (data?.status === 'pending_verification') {
+        Alert.alert(
+          'Submitted for Verification',
+          data.message || 'Your transaction reference has been recorded and is awaiting school accountant verification before a receipt is issued.'
+        );
+        loadData();
+        return;
+      }
+
+      if (data?.receipt_no) {
+        await handleViewReceipt(data.receipt_no);
+      }
       loadData();
     } catch (err) {
       Alert.alert('Payment Notice', formatUserError(err, 'Transaction could not be recorded. Please verify your reference number or contact school office.'));
@@ -104,11 +127,50 @@ export default function FeesScreen({ user = {}, activeChild = null } = {}) {
   };
 
   const handleViewReceipt = async (receiptNo) => {
+    if (!receiptNo) {
+      Alert.alert('Receipt Notice', 'No receipt number was provided.');
+      return;
+    }
+    setReceiptVisible(true);
+    setReceiptLoading(true);
+    setReceiptError(null);
+    setReceiptModal(null);
     try {
-      const res = await fetch(`${getApiBase()}/fees/receipts/${encodeURIComponent(receiptNo)}`).then(r => r.json());
+      const res = await parentApi.getFeeReceipt(receiptNo);
+      if (!res || !res.receipt_no) {
+        throw new Error('Receipt details are incomplete or unavailable.');
+      }
       setReceiptModal(res);
     } catch (e) {
-      Alert.alert('Receipt Notice', formatUserError(e, 'Could not load receipt details.'));
+      setReceiptError(formatUserError(e, 'Could not load official receipt details.'));
+    } finally {
+      setReceiptLoading(false);
+    }
+  };
+
+  const handleOpenOfficialReceipt = (receiptNo) => {
+    const url = parentApi.getFeeReceiptHtmlUrl(receiptNo);
+    Linking.openURL(url).catch(() => Alert.alert('Cannot Open', 'Could not open printable official receipt.'));
+  };
+
+  const handleShareReceipt = async (receipt) => {
+    if (!receipt?.receipt_no) return;
+    const verifyUrl = `${getApiBase()}/fees/verify-receipt/${encodeURIComponent(receipt.receipt_no)}`;
+    const lines = [
+      `${receipt.school?.name || 'School Fee Receipt'}`,
+      `Receipt No: ${receipt.receipt_no}`,
+      `Date: ${receipt.payment_date || 'N/A'}`,
+      `Student: ${receipt.student?.name || ''} (${receipt.student?.admission_no || ''})`,
+      `Class: ${receipt.student?.grade || ''}-${receipt.student?.section || ''}`,
+      `Fee Head: ${receipt.fee_head || ''} (${receipt.installment_name || 'Installment'})`,
+      `Amount Paid: ₹${Number(receipt.total_paid || 0).toLocaleString('en-IN')}`,
+      `Payment Mode: ${receipt.payment_mode || ''}`,
+      `Verify: ${verifyUrl}`,
+    ];
+    try {
+      await Share.share({ message: lines.join('\n'), title: `Receipt ${receipt.receipt_no}` });
+    } catch (e) {
+      Alert.alert('Share Failed', 'Could not share receipt.');
     }
   };
 
@@ -149,16 +211,36 @@ export default function FeesScreen({ user = {}, activeChild = null } = {}) {
     );
   }
 
-  const totalDue = dues?.summary?.total_balance_outstanding != null
-    ? dues.summary.total_balance_outstanding
-    : (dues?.total_balance != null ? dues.total_balance : (dues?.due_items || []).reduce((sum, d) => sum + (d.balance || 0), 0));
+  const summary = dues?.summary || {};
+  const totalAcademicFees = Number(summary.total_fee_expected ?? 0);
+  const totalPaid = Number(summary.total_fee_paid ?? 0);
+  const remainingBaseFees = Number(summary.remaining_base_fees ?? 0);
+  const latePaymentFine = Number(summary.accrued_fines ?? 0);
+  const totalPayable = Number(summary.currently_payable_amount ?? summary.total_balance_outstanding ?? 0);
+  const totalOutstanding = Number(summary.total_balance_outstanding ?? totalPayable);
+  const futureInstallments = Number(summary.future_installments_amount ?? 0);
 
-  const totalPaid = dues?.summary?.total_fee_paid != null
-    ? dues.summary.total_fee_paid
-    : (dues?.total_paid != null ? dues.total_paid : (dues?.paid_items || []).reduce((sum, d) => sum + (d.amount_paid || d.total_paid || 0), 0));
+  const items = dues?.breakdown || [];
+  const paidList = dues?.history || [];
 
-  const items = dues?.breakdown || dues?.items || dues?.due_items || [];
-  const paidList = dues?.history || dues?.paid_items || dues?.receipts || [];
+  const getStatusMeta = (statusStr) => {
+    const s = String(statusStr || 'DUE').toUpperCase();
+    switch (s) {
+      case 'PAID':
+        return { label: '✓ Paid', bg: '#ECFDF5', color: '#059669' };
+      case 'WAIVED':
+        return { label: '✓ Waived', bg: '#F5F3FF', color: '#7C3AED' };
+      case 'PARTIALLY_PAID':
+        return { label: 'Partially Paid', bg: '#FEF3C7', color: '#B45309' };
+      case 'OVERDUE':
+        return { label: 'Overdue', bg: '#FFF1F2', color: '#E11D48' };
+      case 'UPCOMING':
+        return { label: 'Upcoming', bg: '#EFF6FF', color: '#2563EB' };
+      case 'DUE':
+      default:
+        return { label: 'Due', bg: '#FEF3C7', color: '#D97706' };
+    }
+  };
 
   return (
     <ScrollView
@@ -166,86 +248,174 @@ export default function FeesScreen({ user = {}, activeChild = null } = {}) {
       contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
     >
-      {/* KPI Cards */}
+      {/* Academic Year Banner */}
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+        <Text style={{ fontSize: 13, fontWeight: '700', color: theme.colors.textSecondary }}>
+          Academic Session {dues?.academic_year || '—'}
+        </Text>
+        {futureInstallments > 0 && (
+          <Text style={{ fontSize: 11.5, fontWeight: '600', color: '#2563EB' }}>
+            Future Installments: ₹{futureInstallments.toLocaleString('en-IN')}
+          </Text>
+        )}
+      </View>
+
+      {/* 5-Metric Fee Summary */}
       <View style={styles.kpiRow}>
         <View style={[styles.kpiCard, { flex: 1 }]}>
-          <Text style={styles.kpiLabel}>TOTAL DUE</Text>
-          <Text style={[styles.kpiValue, { color: totalDue > 0 ? theme.colors.rose : theme.colors.emerald }]}>
-            ₹{totalDue.toLocaleString('en-IN')}
-          </Text>
-          <Text style={styles.kpiSub}>{totalDue > 0 ? 'Pending Payment' : 'All Clear ✓'}</Text>
+          <Text style={styles.kpiLabel}>TOTAL ACADEMIC FEES</Text>
+          <Text style={styles.kpiValue}>₹{totalAcademicFees.toLocaleString('en-IN')}</Text>
+          <Text style={styles.kpiSub}>Assigned Base</Text>
         </View>
-
         <View style={[styles.kpiCard, { flex: 1 }]}>
           <Text style={styles.kpiLabel}>TOTAL PAID</Text>
           <Text style={[styles.kpiValue, { color: theme.colors.emerald }]}>
             ₹{totalPaid.toLocaleString('en-IN')}
           </Text>
-          <Text style={styles.kpiSub}>This Session</Text>
+          <Text style={styles.kpiSub}>Verified Receipts</Text>
         </View>
       </View>
 
+      <View style={[styles.kpiRow, { marginTop: 10 }]}>
+        <View style={[styles.kpiCard, { flex: 1 }]}>
+          <Text style={styles.kpiLabel}>REMAINING BASE FEES</Text>
+          <Text style={[styles.kpiValue, { fontSize: 19, color: remainingBaseFees > 0 ? '#EA580C' : theme.colors.emerald }]}>
+            ₹{remainingBaseFees.toLocaleString('en-IN')}
+          </Text>
+          <Text style={styles.kpiSub}>Principal Balance</Text>
+        </View>
+        <View style={[styles.kpiCard, { flex: 1 }]}>
+          <Text style={styles.kpiLabel}>LATE PAYMENT FINE</Text>
+          <Text style={[styles.kpiValue, { fontSize: 19, color: latePaymentFine > 0 ? '#B91C1C' : theme.colors.textMuted }]}>
+            ₹{latePaymentFine.toLocaleString('en-IN')}
+          </Text>
+          <Text style={styles.kpiSub}>Unpaid Penalties</Text>
+        </View>
+      </View>
+
+      <View style={[styles.kpiCard, { marginTop: 10, borderColor: totalPayable > 0 ? '#FECACA' : '#A7F3D0', backgroundColor: totalPayable > 0 ? '#FFFBFB' : '#F0FDF4' }]}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <View>
+            <Text style={styles.kpiLabel}>TOTAL PAYABLE</Text>
+            <Text style={[styles.kpiValue, { color: totalPayable > 0 ? theme.colors.rose : theme.colors.emerald }]}>
+              ₹{totalPayable.toLocaleString('en-IN')}
+            </Text>
+          </View>
+          <View style={{ alignItems: 'flex-end' }}>
+            <Text style={styles.kpiSub}>
+              {totalPayable > 0 ? 'Currently Due (Incl. Fines)' : 'No Immediate Dues ✓'}
+            </Text>
+            {totalOutstanding !== totalPayable && (
+              <Text style={[styles.kpiSub, { color: '#475569' }]}>
+                Total Outstanding: ₹{totalOutstanding.toLocaleString('en-IN')}
+              </Text>
+            )}
+          </View>
+        </View>
+      </View>
+
+      {/* Concessions & Waivers Banner (if any) */}
+      {(Number(summary.approved_concessions || 0) > 0 || Number(summary.approved_waivers || 0) > 0) && (
+        <View style={[styles.kpiCard, { marginTop: 10, borderColor: '#DDD6FE', backgroundColor: '#F5F3FF' }]}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Text style={[styles.kpiLabel, { color: '#6D28D9' }]}>SCHOLARSHIPS, CONCESSIONS &amp; WAIVERS</Text>
+            <Text style={{ fontSize: 15, fontWeight: '800', color: '#6D28D9' }}>
+              − ₹{Number(summary.approved_waivers || summary.approved_concessions || 0).toLocaleString('en-IN')}
+            </Text>
+          </View>
+        </View>
+      )}
+
       {/* Pay Full Dues CTA */}
-      {totalDue > 0 && (
+      {totalPayable > 0 && (
         <TouchableOpacity
-          style={styles.payCtaBtn}
+          style={[styles.payCtaBtn, { marginTop: 14 }]}
           onPress={() => handleStartPayment(null)}
           activeOpacity={0.85}
         >
-          <Text style={styles.payCtaText}>⚡ Pay Total Balance Online (₹{totalDue.toLocaleString('en-IN')}) →</Text>
+          <Text style={styles.payCtaText}>⚡ Pay Total Payable Online (₹{totalPayable.toLocaleString('en-IN')}) →</Text>
         </TouchableOpacity>
       )}
 
-      {/* Itemized Fee Ledger */}
-      <View style={styles.sectionCard}>
-        <Text style={styles.sectionTitle}>📋 Academic Fee Installments</Text>
-        <Text style={styles.sectionSubtitle}>Tap an installment to pay individually via UPI / Card</Text>
+      {/* Grouped Fee Ledger Sections */}
+      {items.length === 0 ? (
+        <View style={styles.sectionCard}>
+          <Text style={styles.sectionTitle}>📋 Fee Installments</Text>
+          <Text style={styles.emptyNote}>No fee structures found for this session.</Text>
+        </View>
+      ) : (
+        [
+          { key: 'MANDATORY', title: '📚 Academic Fees', subtitle: 'Core school tuition & mandatory class fees' },
+          { key: 'OPTIONAL_SERVICE', title: '🚌 Transport & Optional Services', subtitle: 'Enrolled bus routes, hostel & meal services' },
+          { key: 'ACTIVITY_GROUP', title: '🤖 Clubs, Activities & Trips', subtitle: 'Co-curricular clubs, sports & excursions' },
+          { key: 'INDIVIDUAL', title: '🧾 Individual Charges', subtitle: 'Student-specific fees & adjustments' },
+        ].map((grp) => {
+          const groupItems = items.filter((it) => {
+            const t = String(it.applicability_type || 'MANDATORY').toUpperCase();
+            return t === grp.key;
+          });
+          if (groupItems.length === 0) return null;
 
-        {items.length === 0 ? (
-          <Text style={styles.emptyNote}>No pending fee structures found.</Text>
-        ) : (
-          <View style={{ marginTop: 12, gap: 10 }}>
-            {items.map((item, idx) => {
-              const isPaid = (item.status || '').toUpperCase() === 'PAID' || (item.balance || 0) <= 0;
-              const isOverdue = (item.status || '').toUpperCase() === 'OVERDUE';
+          return (
+            <View key={grp.key} style={styles.sectionCard}>
+              <Text style={styles.sectionTitle}>{grp.title}</Text>
+              <Text style={styles.sectionSubtitle}>{grp.subtitle}</Text>
+              <View style={{ marginTop: 12, gap: 10 }}>
+                {groupItems.map((item, idx) => {
+                  const statusUpper = String(item.status || 'DUE').toUpperCase();
+                  const netDue = item.net_due != null ? Number(item.net_due) : null;
+                  const baseAmt = Number(item.base_amount ?? 0);
+                  const amtPaid = Number(item.amount_paid ?? 0);
+                  const baseBal = item.base_balance != null ? Number(item.base_balance) : Math.max(0, baseAmt - amtPaid);
+                  const lateFine = Number(item.late_fine ?? 0);
+                  const concAmt = Number(item.concession_amount ?? 0);
+                  const isSettled = statusUpper === 'PAID' || statusUpper === 'WAIVED';
+                  const isEligible = item.is_eligible_for_payment !== undefined
+                    ? Boolean(item.is_eligible_for_payment)
+                    : (!isSettled && netDue != null && netDue > 0);
+                  const meta = getStatusMeta(statusUpper);
 
-              return (
-                <TouchableOpacity
-                  key={idx}
-                  style={[styles.feeRow, isPaid && styles.feeRowPaid]}
-                  onPress={() => !isPaid && handleStartPayment(item)}
-                  disabled={isPaid}
-                  activeOpacity={0.7}
-                >
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.feeName}>{item.fee_head} ({item.installment_name || 'Term'})</Text>
-                    <Text style={styles.feeMeta}>
-                      Due: {item.due_date || 'N/A'} {item.late_fine ? `• Late fine: ₹${item.late_fine}` : ''}
-                    </Text>
-                  </View>
+                  return (
+                    <TouchableOpacity
+                      key={item.structure_id || idx}
+                      style={[styles.feeRow, isSettled && styles.feeRowPaid]}
+                      onPress={() => isEligible && handleStartPayment(item)}
+                      disabled={!isEligible}
+                      activeOpacity={0.7}
+                    >
+                      <View style={{ flex: 1, paddingRight: 8 }}>
+                        <Text style={styles.feeName}>
+                          {item.fee_head} ({item.installment_name || 'Term'})
+                          {item.service_group_identifier ? ` • ${item.service_group_identifier}` : ''}
+                        </Text>
+                        <Text style={styles.feeMeta}>
+                          Due: {item.due_date || 'N/A'} • Original: ₹{baseAmt.toLocaleString('en-IN')} • Paid: ₹{amtPaid.toLocaleString('en-IN')}
+                        </Text>
+                        <Text style={styles.feeMeta}>
+                          Rem. Base: ₹{baseBal.toLocaleString('en-IN')}
+                          {concAmt > 0 ? ` • Concession: ₹${concAmt.toLocaleString('en-IN')}` : ''}
+                          {lateFine > 0 ? ` • Late Fine: ₹${lateFine.toLocaleString('en-IN')}` : ''}
+                        </Text>
+                      </View>
 
-                  <View style={{ alignItems: 'flex-end' }}>
-                    <Text style={[styles.feeAmount, isPaid && { color: theme.colors.emerald }]}>
-                      ₹{(item.balance != null ? item.balance : item.base_amount || 0).toLocaleString('en-IN')}
-                    </Text>
-                    <View style={[
-                      styles.statusPill,
-                      { backgroundColor: isPaid ? '#ECFDF5' : isOverdue ? '#FFF1F2' : '#FEF3C7' }
-                    ]}>
-                      <Text style={[
-                        styles.statusText,
-                        { color: isPaid ? '#059669' : isOverdue ? '#E11D48' : '#D97706' }
-                      ]}>
-                        {isPaid ? '✓ Paid' : isOverdue ? 'Overdue' : 'Pay Now →'}
-                      </Text>
-                    </View>
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        )}
-      </View>
+                      <View style={{ alignItems: 'flex-end' }}>
+                        <Text style={[styles.feeAmount, isSettled && { color: theme.colors.emerald }]}>
+                          {netDue != null ? `₹${netDue.toLocaleString('en-IN')}` : '—'}
+                        </Text>
+                        <View style={[styles.statusPill, { backgroundColor: meta.bg }]}>
+                          <Text style={[styles.statusText, { color: meta.color }]}>
+                            {meta.label}
+                          </Text>
+                        </View>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+          );
+        })
+      )}
 
       {/* School Official Bank & QR Payment Info */}
       {Boolean(schoolPaymentInfo?.bank_account_no || schoolPaymentInfo?.upi_vpa || schoolPaymentInfo?.qr_code_url) && (
@@ -412,65 +582,132 @@ export default function FeesScreen({ user = {}, activeChild = null } = {}) {
       )}
 
       {/* Verified Receipt Modal with QR */}
-      {receiptModal && (
-        <Modal visible={!!receiptModal} transparent animationType="fade">
+      {receiptVisible && (
+        <Modal visible={receiptVisible} transparent animationType="fade">
           <View style={styles.modalOverlay}>
             <View style={styles.receiptModalCard}>
-              <View style={styles.receiptHeader}>
-                <Text style={styles.receiptSchoolName}>{receiptModal.school?.name || 'School Fee Receipt'}</Text>
-                <Text style={styles.receiptSubHeader}>OFFICIAL TAX & TUITION FEE RECEIPT</Text>
-                <View style={styles.sealPill}>
-                  <Text style={styles.sealPillText}>✓ Cryptographically Sealed & Verified</Text>
+              {receiptLoading ? (
+                <View style={{ paddingVertical: 40, alignItems: 'center', gap: 12 }}>
+                  <ActivityIndicator size="large" color={theme.colors.primary} />
+                  <Text style={{ fontSize: 13, color: theme.colors.textSecondary, fontWeight: '600' }}>
+                    Loading official receipt...
+                  </Text>
                 </View>
-              </View>
+              ) : receiptError || !receiptModal?.receipt_no ? (
+                <View style={{ paddingVertical: 20, alignItems: 'center', gap: 12 }}>
+                  <Text style={{ fontSize: 28 }}>⚠️</Text>
+                  <Text style={{ fontSize: 16, fontWeight: '800', color: '#991B1B' }}>Receipt Unavailable</Text>
+                  <Text style={{ fontSize: 13, color: theme.colors.textSecondary, textAlign: 'center' }}>
+                    {receiptError || 'Could not retrieve official receipt details.'}
+                  </Text>
+                  <TouchableOpacity
+                    style={[styles.closeReceiptBtn, { width: '100%', marginTop: 8 }]}
+                    onPress={() => { setReceiptVisible(false); setReceiptModal(null); setReceiptError(null); }}
+                  >
+                    <Text style={styles.closeReceiptText}>Close</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                <>
+                  <View style={styles.receiptHeader}>
+                    <Text style={styles.receiptSchoolName}>{receiptModal.school?.name || 'School Fee Receipt'}</Text>
+                    {!!receiptModal.school?.address && (
+                      <Text style={[styles.receiptSubHeader, { marginTop: 2 }]}>{receiptModal.school.address}</Text>
+                    )}
+                    <Text style={styles.receiptSubHeader}>OFFICIAL FEE PAYMENT RECEIPT</Text>
+                    {receiptModal.verified && receiptModal.qr_verification_token ? (
+                      <View style={styles.sealPill}>
+                        <Text style={styles.sealPillText}>✓ Cryptographically Sealed & Verified</Text>
+                      </View>
+                    ) : (
+                      <View style={[styles.sealPill, { backgroundColor: '#FEF3C7' }]}>
+                        <Text style={[styles.sealPillText, { color: '#92400E' }]}>
+                          {receiptModal.gateway_status === 'PENDING_VERIFICATION' ? 'Pending Accountant Verification' : 'Unverified Receipt'}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
 
-              <View style={styles.receiptDetails}>
-                <View style={styles.recRow}>
-                  <Text style={styles.recLbl}>Receipt No:</Text>
-                  <Text style={styles.recVal}>{receiptModal.receipt_no}</Text>
-                </View>
-                <View style={styles.recRow}>
-                  <Text style={styles.recLbl}>Payment Date:</Text>
-                  <Text style={styles.recVal}>{receiptModal.payment_date}</Text>
-                </View>
-                <View style={styles.recRow}>
-                  <Text style={styles.recLbl}>Student:</Text>
-                  <Text style={styles.recVal}>{receiptModal.student?.name} (Adm: {receiptModal.student?.admission_no})</Text>
-                </View>
-                <View style={styles.recRow}>
-                  <Text style={styles.recLbl}>Fee Head:</Text>
-                  <Text style={styles.recVal}>{receiptModal.fee_head}</Text>
-                </View>
-                <View style={styles.recRow}>
-                  <Text style={styles.recLbl}>Payment Mode:</Text>
-                  <Text style={styles.recVal}>{receiptModal.payment_mode}</Text>
-                </View>
+                  <View style={styles.receiptDetails}>
+                    <View style={styles.recRow}>
+                      <Text style={styles.recLbl}>Receipt No:</Text>
+                      <Text style={styles.recVal}>{receiptModal.receipt_no}</Text>
+                    </View>
+                    <View style={styles.recRow}>
+                      <Text style={styles.recLbl}>Payment Date:</Text>
+                      <Text style={styles.recVal}>{receiptModal.payment_date || 'N/A'}</Text>
+                    </View>
+                    <View style={styles.recRow}>
+                      <Text style={styles.recLbl}>Student:</Text>
+                      <Text style={styles.recVal}>
+                        {receiptModal.student?.name || 'N/A'} ({receiptModal.student?.admission_no || '—'})
+                      </Text>
+                    </View>
+                    <View style={styles.recRow}>
+                      <Text style={styles.recLbl}>Class:</Text>
+                      <Text style={styles.recVal}>
+                        {receiptModal.student?.grade || '—'}{receiptModal.student?.section ? `-${receiptModal.student.section}` : ''}
+                      </Text>
+                    </View>
+                    <View style={styles.recRow}>
+                      <Text style={styles.recLbl}>Fee Head:</Text>
+                      <Text style={styles.recVal}>{receiptModal.fee_head || 'N/A'}</Text>
+                    </View>
+                    {!!receiptModal.installment_name && (
+                      <View style={styles.recRow}>
+                        <Text style={styles.recLbl}>Installment:</Text>
+                        <Text style={styles.recVal}>{receiptModal.installment_name}</Text>
+                      </View>
+                    )}
+                    <View style={styles.recRow}>
+                      <Text style={styles.recLbl}>Payment Mode:</Text>
+                      <Text style={styles.recVal}>{receiptModal.payment_mode || 'N/A'}</Text>
+                    </View>
 
-                <View style={styles.recTotalRow}>
-                  <Text style={styles.recTotalLbl}>TOTAL AMOUNT PAID:</Text>
-                  <Text style={styles.recTotalVal}>₹{receiptModal.total_paid?.toLocaleString('en-IN')}</Text>
-                </View>
-              </View>
+                    <View style={styles.recTotalRow}>
+                      <Text style={styles.recTotalLbl}>TOTAL AMOUNT PAID:</Text>
+                      <Text style={styles.recTotalVal}>₹{Number(receiptModal.total_paid || 0).toLocaleString('en-IN')}</Text>
+                    </View>
+                  </View>
 
-              <View style={styles.qrSection}>
-                <Text style={{ fontSize: 32 }}>🛡️</Text>
-                <Text style={styles.qrNote}>Tamper-Proof Verification Token</Text>
-                <Text style={styles.qrHash}>{receiptModal.qr_verification_token || 'TOKEN-VERIFIED'}</Text>
+                  {receiptModal.verified && receiptModal.qr_verification_token && (
+                    <View style={styles.qrSection}>
+                      <Text style={{ fontSize: 28 }}>🛡️</Text>
+                      <Text style={styles.qrNote}>Tamper-Proof Verification Token</Text>
+                      <Text style={styles.qrHash}>{receiptModal.qr_verification_token}</Text>
 
-                <TouchableOpacity
-                  style={styles.verifyLinkBtn}
-                  onPress={() => handleOpenPublicVerify(receiptModal.receipt_no)}
-                >
-                  <Text style={styles.verifyLinkText}>🔗 Verify Authenticity in Official Registry →</Text>
-                </TouchableOpacity>
-              </View>
+                      <TouchableOpacity
+                        style={styles.verifyLinkBtn}
+                        onPress={() => handleOpenPublicVerify(receiptModal.receipt_no)}
+                      >
+                        <Text style={styles.verifyLinkText}>🔗 Verify Authenticity in Official Registry →</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
 
-              <TouchableOpacity
-                style={styles.closeReceiptBtn}
-                onPress={() => setReceiptModal(null)}
-              >
-                <Text style={styles.closeReceiptText}>Close Receipt</Text>
-              </TouchableOpacity>
+                  <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+                    <TouchableOpacity
+                      style={[styles.closeReceiptBtn, { flex: 1, marginTop: 0, backgroundColor: theme.colors.primary }]}
+                      onPress={() => handleOpenOfficialReceipt(receiptModal.receipt_no)}
+                    >
+                      <Text style={styles.closeReceiptText}>Open / Print</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.closeReceiptBtn, { flex: 1, marginTop: 0, backgroundColor: '#0F766E' }]}
+                      onPress={() => handleShareReceipt(receiptModal)}
+                    >
+                      <Text style={styles.closeReceiptText}>Share</Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  <TouchableOpacity
+                    style={styles.closeReceiptBtn}
+                    onPress={() => { setReceiptVisible(false); setReceiptModal(null); setReceiptError(null); }}
+                  >
+                    <Text style={styles.closeReceiptText}>Close Receipt</Text>
+                  </TouchableOpacity>
+                </>
+              )}
             </View>
           </View>
         </Modal>

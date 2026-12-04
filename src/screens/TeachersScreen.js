@@ -104,7 +104,9 @@ export default function TeachersScreen({ user, activeChild }) {
                         </View>
                       )}
                     </View>
-                    <Text style={styles.subjectText}>{teacher.subject || 'All Core Subjects'}</Text>
+                    <Text style={styles.subjectText}>
+                      {isClassTeacher ? (teacher.subject || 'All Core Subjects') : (teacher.role || teacher.subject || 'Subject Teacher')}
+                    </Text>
                     <Text style={styles.qualificationText}>
                       {teacher.qualification ? `${teacher.qualification} • ` : ''}
                       {teacher.experience_years ? `${teacher.experience_years} yrs exp` : 'Academic Faculty'}
