@@ -5,7 +5,7 @@ import {
   Image, Alert
 } from 'react-native';
 import { theme } from '../theme';
-import { parentApi, getApiBase, formatUserError, isPlanRestrictedError } from '../api';
+import { parentApi, getApiBase, getAuthToken, formatUserError, isPlanRestrictedError } from '../api';
 import FeatureUnavailableCard from '../components/FeatureUnavailableCard';
 
 export default function ChatScreen({ user = {}, activeChild = null } = {}) {
@@ -104,10 +104,19 @@ export default function ChatScreen({ user = {}, activeChild = null } = {}) {
           try {
             const formData = new FormData();
             formData.append('file', file);
-            const uploadRes = await fetch(`${getApiBase()}/upload/file`, {
+            const token = await getAuthToken();
+            const res = await fetch(`${getApiBase()}/upload/file`, {
               method: 'POST',
+              headers: {
+                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+              },
               body: formData,
-            }).then(r => r.json());
+            });
+            if (!res.ok) {
+              const errBody = await res.json().catch(() => ({}));
+              throw new Error(errBody.detail || `Upload failed (${res.status})`);
+            }
+            const uploadRes = await res.json();
             if (uploadRes.url) {
               await parentApi.sendChatMessage({
                 school_id: schoolId,

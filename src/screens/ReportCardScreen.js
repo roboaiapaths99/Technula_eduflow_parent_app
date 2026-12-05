@@ -622,7 +622,7 @@ const styles = StyleSheet.create({
     color: theme.colors.primary,
   },
   metaBox: {
-    backgroundColor: theme.colors.bgSubtle,
+    backgroundColor: theme.colors.bgCardSubtle,
     borderRadius: theme.radius.md,
     padding: 12,
     marginBottom: 16,
@@ -669,7 +669,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   tableRowAlt: {
-    backgroundColor: theme.colors.bgSubtle,
+    backgroundColor: theme.colors.bgCardSubtle,
   },
   tdSubject: {
     fontSize: 12,

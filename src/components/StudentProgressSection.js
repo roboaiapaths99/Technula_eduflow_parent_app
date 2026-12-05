@@ -184,7 +184,7 @@ export default function StudentProgressSection({ studentId, refreshTrigger = 0, 
 
   if (error && !progress) {
     return (
-      <View style={[styles.card, { borderColor: '#FECACA', backgroundColor: C.redBg }]}>
+      <View style={[styles.card, { borderColor: '#FECACA', backgroundColor: '#FEF2F2' }]}>
         <Text style={{ fontSize: 12.5, fontWeight: '700', color: C.red }}>{error}</Text>
       </View>
     );

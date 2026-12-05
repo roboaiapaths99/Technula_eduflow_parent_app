@@ -90,7 +90,7 @@ export default function FeesScreen({ user = {}, activeChild = null } = {}) {
 
     setPaying(true);
     try {
-      const orderRef = `ORD-${Date.now()}-${studentId.slice(0, 4)}`;
+      const orderRef = `ORD-${Date.now()}-${String(studentId || '').slice(0, 4)}`;
       const utrRef = userUtr.trim();
 
       const data = await parentApi.verifyFeeOrder({
@@ -776,12 +776,12 @@ const styles = StyleSheet.create({
   recTotalRow: { flexDirection: 'row', justifyContent: 'space-between', borderTopWidth: 1, borderTopColor: theme.colors.border, paddingTop: 8, marginTop: 8 },
   recTotalLbl: { fontSize: 13, fontWeight: '800', color: theme.colors.textPrimary },
   recTotalVal: { fontSize: 15, fontWeight: '900', color: theme.colors.emerald },
-  qrSection: { alignItems: 'center', background: '#F8FAFC', padding: 14, borderRadius: 8, marginBottom: 16 },
+  qrSection: { alignItems: 'center', backgroundColor: '#F8FAFC', padding: 14, borderRadius: 8, marginBottom: 16 },
   qrNote: { fontSize: 11, fontWeight: '700', color: theme.colors.textSecondary, marginTop: 4 },
   qrHash: { fontSize: 10, color: theme.colors.textMuted, marginTop: 2 },
   verifyLinkBtn: { marginTop: 8 },
   verifyLinkText: { fontSize: 11, fontWeight: '800', color: theme.colors.primary },
-  closeReceiptBtn: { backgroundColor: theme.colors.bgSubtle, paddingVertical: 12, borderRadius: 8, alignItems: 'center' },
+  closeReceiptBtn: { backgroundColor: theme.colors.bgCardSubtle, paddingVertical: 12, borderRadius: 8, alignItems: 'center' },
   closeReceiptText: { fontSize: 13, fontWeight: '700', color: theme.colors.textSecondary },
   bankCard: { backgroundColor: '#F0FDF4', borderRadius: 14, padding: 16, borderWidth: 1, borderColor: '#BBF7D0', marginBottom: 16 },
   bankTitle: { fontSize: 14, fontWeight: '800', color: '#166534', marginBottom: 3 },

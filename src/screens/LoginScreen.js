@@ -35,6 +35,7 @@ export default function LoginScreen({ onLoginSuccess }) {
   // First-time Primary Confirmation Modal State
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [detectedStudents, setDetectedStudents] = useState([]);
+  const [confirmationToken, setConfirmationToken] = useState(null);
   const [confirmingPrimary, setConfirmingPrimary] = useState(false);
 
   // Legal & Privacy Policy Modal State
@@ -126,6 +127,7 @@ export default function LoginScreen({ onLoginSuccess }) {
         onLoginSuccess(res.user);
       } else if (res.status === 'NEED_PRIMARY_CONFIRMATION') {
         setDetectedStudents(res.students || []);
+        setConfirmationToken(res.confirmation_token || null);
         setShowConfirmModal(true);
       }
     } catch (err) {
@@ -231,7 +233,8 @@ export default function LoginScreen({ onLoginSuccess }) {
       const res = await parentApi.confirmPrimaryPhone(
         selectedSchool.id,
         cleanPhone,
-        detectedStudents.map(s => s.id)
+        detectedStudents.map(s => s.id),
+        confirmationToken
       );
       setShowConfirmModal(false);
       onLoginSuccess(res.user);

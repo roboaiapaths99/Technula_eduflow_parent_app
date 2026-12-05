@@ -272,7 +272,9 @@ async function request(path, options = {}) {
       if (authExpiredListener) {
         try { authExpiredListener(); } catch (_) {}
       }
-      throw new Error('Your session has expired. Please sign in again.');
+      const authErr = new Error('Your session has expired. Please sign in again.');
+      authErr.isAuthExpired = true;
+      throw authErr;
     }
 
     if (!res.ok) {
@@ -289,14 +291,14 @@ async function request(path, options = {}) {
       throw new Error(friendlyMessage);
     }
 
-    const data = await res.json();
-    if (isGet) {
+    const data = res.status === 204 ? null : await res.json();
+    if (isGet && data !== null) {
       // Async persist to cache (fire and forget)
       AsyncStorage.setItem(cacheKey, JSON.stringify(data)).catch(() => {});
     }
     return data;
   } catch (error) {
-    if (error.message && error.message.includes('Session expired')) {
+    if (error?.isAuthExpired || (error?.message && error.message.toLowerCase().includes('session has expired'))) {
       throw error;
     }
     
@@ -400,10 +402,15 @@ export const parentApi = {
     return data;
   },
 
-  confirmPrimaryPhone: async (schoolId, phone, studentIds = null) => {
+  confirmPrimaryPhone: async (schoolId, phone, studentIds = null, confirmationToken = null) => {
     const data = await request('/auth/parent/confirm-primary', {
       method: 'POST',
-      body: JSON.stringify({ school_id: schoolId, phone, student_ids: studentIds }),
+      body: JSON.stringify({
+        school_id: schoolId,
+        phone,
+        student_ids: studentIds,
+        ...(confirmationToken ? { confirmation_token: confirmationToken } : {}),
+      }),
     });
     if (data.access_token && data.user) {
       await persistAuth(data.access_token, data.user);
@@ -568,10 +575,10 @@ export const parentApi = {
 
   // ── Timetable ──
   getClassTimetable: (schoolId, grade = '10', section = 'A') =>
-    request(`/timetable/class?school_id=${schoolId}&grade=${grade}&section=${section}`),
+    request(`/timetable/class?school_id=${encodeURIComponent(schoolId)}&grade=${encodeURIComponent(grade)}&section=${encodeURIComponent(section)}`),
 
   getTodaySchedule: (schoolId, grade = '10', section = 'A') =>
-    request(`/timetable/today?school_id=${schoolId}&grade=${grade}&section=${section}`),
+    request(`/timetable/today?school_id=${encodeURIComponent(schoolId)}&grade=${encodeURIComponent(grade)}&section=${encodeURIComponent(section)}`),
 
   // ── Chat ──
   getChatContacts: (userId, schoolId) =>

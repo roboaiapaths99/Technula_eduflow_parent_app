@@ -92,7 +92,12 @@ export async function registerForPushNotificationsAsync() {
 
     // Try obtaining Expo Push Token (works in Expo Go & development client)
     try {
-      const expoRes = await Notifications.getExpoPushTokenAsync().catch(() => null);
+      let projectId = '9f28f5c8-478e-41f6-9f04-868c6a13d150';
+      try {
+        const Constants = require('expo-constants')?.default || require('expo-constants');
+        projectId = Constants?.expoConfig?.extra?.eas?.projectId || Constants?.easConfig?.projectId || projectId;
+      } catch (_) {}
+      const expoRes = await Notifications.getExpoPushTokenAsync({ projectId }).catch(() => null);
       if (expoRes?.data) {
         token = expoRes.data;
       }
@@ -179,7 +184,7 @@ export function setupNotificationListeners(onNotificationReceived, onNotificatio
   });
 
   return () => {
-    if (receivedSub) Notifications.removeNotificationSubscription(receivedSub);
-    if (responseSub) Notifications.removeNotificationSubscription(responseSub);
+    if (receivedSub && typeof receivedSub.remove === 'function') receivedSub.remove();
+    if (responseSub && typeof responseSub.remove === 'function') responseSub.remove();
   };
 }

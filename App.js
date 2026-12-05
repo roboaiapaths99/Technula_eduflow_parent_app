@@ -57,6 +57,10 @@ function AppContent() {
 
   // HeadsUp Banner state (in-app notification popup)
   const [bannerVisible, setBannerVisible] = useState(false);
+  const bannerVisibleRef = useRef(false);
+  useEffect(() => {
+    bannerVisibleRef.current = bannerVisible;
+  }, [bannerVisible]);
   const [bannerData, setBannerData] = useState({ title: '', message: '', data: {} });
   const lastSeenNotifTs = useRef(null);
 
@@ -74,7 +78,7 @@ function AppContent() {
     if (t.includes('HOMEWORK')) return 'homework';
     if (t.includes('DIARY')) return 'diary';
     if (t.includes('CHAT') || t.includes('MESSAGE')) return 'chat';
-    if (t.includes('GATE')) return 'gatepass';
+    if (t.includes('GATE')) return 'gate_pass';
     if (t.includes('HOLIDAY')) return 'holidays';
     if (t.includes('LEAVE')) return 'leave';
     if (t.includes('PTC')) return 'ptc';
@@ -180,7 +184,7 @@ function AppContent() {
           const newest = unreadList[0];
           if (newest.created_at && newest.created_at !== lastSeenNotifTs.current) {
             const notifAge = Date.now() - new Date(newest.created_at).getTime();
-            if (notifAge < 30000 && !bannerVisible) {
+            if (notifAge < 30000 && !bannerVisibleRef.current) {
               handleIncomingNotif(newest);
             } else {
               lastSeenNotifTs.current = newest.created_at;
@@ -233,7 +237,7 @@ function AppContent() {
     connectWs();
 
     const appStateSub = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active') {
+      if (nextState === 'active' && !unmounted) {
         connectWs();
         fetchUnread();
         if (currentUser?.id) loadChildren(currentUser.id);
@@ -242,7 +246,7 @@ function AppContent() {
 
     // Slow safety-net fallback poll (120s) only when WebSocket is disconnected
     const interval = setInterval(() => {
-        if (!ws || ws.readyState !== WebSocket.OPEN) {
+        if (!unmounted && (!ws || ws.readyState !== WebSocket.OPEN)) {
           fetchUnread();
           if (currentUser?.id) loadChildren(currentUser.id);
         }
@@ -1116,7 +1120,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   childSwitcher: {
-    backgroundColor: theme.colors.bgSubtle,
+    backgroundColor: theme.colors.bgCardSubtle,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 8,

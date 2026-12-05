@@ -40,12 +40,15 @@ export default function ProfileEditScreen({ user, activeChild }) {
 
       if (profileRes.status === 'fulfilled' && profileRes.value) {
         const p = profileRes.value;
-        setPhone(p.phone || user.phone || '');
-        setEmail(p.email || user.email || '');
-        setAddress(p.address || '');
-        setEmergencyContactName(p.emergency_contact_name || '');
-        setEmergencyContactPhone(p.emergency_contact_phone || '');
-        if (p.has_pending_request || p.pending_review) {
+        const st = p.student || {};
+        const pu = p.parent_user || {};
+        setPhone(pu.phone || p.phone || user.phone || '');
+        setEmail(pu.email || p.email || user.email || '');
+        setAddress(st.address || p.address || '');
+        setEmergencyContactName(st.emergency_contact_name || p.emergency_contact_name || '');
+        setEmergencyContactPhone(st.emergency_contact_phone || p.emergency_contact_phone || '');
+        const hasPendingFields = p.pending_approval_fields && Object.keys(p.pending_approval_fields).length > 0;
+        if (hasPendingFields || p.has_pending_request || p.pending_review) {
           setPendingApproval(true);
         }
       }
@@ -107,7 +110,7 @@ export default function ProfileEditScreen({ user, activeChild }) {
         allow_sms: allowSms,
       });
 
-      if (res?.requires_approval || res?.status === 'PENDING') {
+      if (res?.requires_approval || res?.status === 'PENDING' || res?.status === 'queued_for_approval') {
         setPendingApproval(true);
         Alert.alert(
           'Submitted for Verification',

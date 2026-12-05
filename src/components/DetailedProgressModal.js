@@ -62,11 +62,9 @@ export default function DetailedProgressModal({ visible, progress, onClose }) {
   const [selectedExamId, setSelectedExamId] = useState(null);
   const [selectedMonth, setSelectedMonth] = useState('ALL');
 
-  if (!progress) return null;
-
-  const acad = progress.academic || {};
-  const att = progress.attendance || {};
-  const ai = progress.ai_insights || {};
+  const acad = progress?.academic || {};
+  const att = progress?.attendance || {};
+  const ai = progress?.ai_insights || {};
   const exams = acad.exam_history || [];
   const activeExam = exams.find((e) => e.exam_id === selectedExamId) || exams[exams.length - 1] || null;
   const subjects = acad.subject_comparison || [];
@@ -76,6 +74,8 @@ export default function DetailedProgressModal({ visible, progress, onClose }) {
     if (selectedMonth === 'ALL') return all;
     return all.filter((h) => String(h.date || '').startsWith(selectedMonth));
   }, [att.history, selectedMonth]);
+
+  if (!progress) return null;
 
   const attColor = att.low_attendance_flag ? COLORS.red : COLORS.emerald;
 

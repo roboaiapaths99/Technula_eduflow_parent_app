@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, RefreshControl,
-  ActivityIndicator, TouchableOpacity, Linking
+  ActivityIndicator, TouchableOpacity, Linking, Alert
 } from 'react-native';
 import { theme } from '../theme';
 import { parentApi } from '../api';
@@ -104,8 +104,12 @@ export default function NoticesScreen({ user = {}, activeChild = null } = {}) {
                   <TouchableOpacity
                     style={styles.noticeWaBtn}
                     onPress={() => {
+                      if (!activeChild?.school_phone) {
+                        Alert.alert('Unavailable', 'School WhatsApp number is not configured.');
+                        return;
+                      }
                       const msg = encodeURIComponent(`Regarding School Notice: *${n.title}*\n"${n.content}"\n(Student: ${activeChild?.name || 'Child'}, Grade ${activeChild?.grade || ''})`);
-                      const phone = activeChild?.school_phone ? String(activeChild.school_phone).replace(/[^0-9]/g, '') : '919876543210';
+                      const phone = String(activeChild.school_phone).replace(/[^0-9]/g, '');
                       const targetPhone = phone.startsWith('91') ? phone : `91${phone}`;
                       Linking.openURL(`https://wa.me/${targetPhone}?text=${msg}`).catch(() => {});
                     }}
