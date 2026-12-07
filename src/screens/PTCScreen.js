@@ -71,7 +71,7 @@ export default function PTCScreen({ user = {}, activeChild = null } = {}) {
     try {
       await parentApi.bookPTCSlot(selectedSlot.slot_id, {
         slot_id: selectedSlot.slot_id,
-        student_id: activeChild.student_id,
+        student_id: activeChild.student_id || activeChild.id,
         parent_user_id: parentUserId,
         agenda_topic: agendaTopic.trim() || 'General Academic Progress Review',
       });

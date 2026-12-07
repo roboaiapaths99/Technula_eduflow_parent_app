@@ -4,7 +4,7 @@ import {
   ActivityIndicator, TouchableOpacity, Linking, Alert
 } from 'react-native';
 import { theme } from '../theme';
-import { parentApi, getApiBase, formatUserError, isPlanRestrictedError } from '../api';
+import { parentApi, resolveAssetUrl, formatUserError, isPlanRestrictedError } from '../api';
 import { useRealtimeRefresh } from '../realtime';
 import FeatureUnavailableCard from '../components/FeatureUnavailableCard';
 
@@ -230,9 +230,7 @@ export default function HomeworkScreen({ user = {}, activeChild = null } = {}) {
                   <TouchableOpacity
                     style={styles.attachmentBtn}
                     onPress={() => {
-                      const fullUrl = hw.attachment_url.startsWith('http')
-                        ? hw.attachment_url
-                        : `${getApiBase()}${hw.attachment_url}`;
+                      const fullUrl = resolveAssetUrl(hw.attachment_url);
                       Linking.openURL(fullUrl).catch(() => Alert.alert('Cannot Open', 'Could not open attachment.'));
                     }}
                     activeOpacity={0.7}
@@ -245,9 +243,7 @@ export default function HomeworkScreen({ user = {}, activeChild = null } = {}) {
                   <TouchableOpacity
                     style={[styles.attachmentBtn, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}
                     onPress={() => {
-                      const fullUrl = hw.submission_file_url.startsWith('http')
-                        ? hw.submission_file_url
-                        : `${getApiBase()}${hw.submission_file_url}`;
+                      const fullUrl = resolveAssetUrl(hw.submission_file_url);
                       Linking.openURL(fullUrl).catch(() => Alert.alert('Cannot Open', 'Could not open submitted file.'));
                     }}
                     activeOpacity={0.7}

@@ -4,7 +4,7 @@ import {
   ActivityIndicator, RefreshControl, Linking, Alert, Modal
 } from 'react-native';
 import { theme } from '../theme';
-import { parentApi, getApiBase } from '../api';
+import { parentApi, resolveAssetUrl } from '../api';
 
 export default function AlmanacScreen({ user, activeChild }) {
   const [documents, setDocuments] = useState([]);
@@ -41,7 +41,7 @@ export default function AlmanacScreen({ user, activeChild }) {
       Alert.alert('Digital Text Only', 'Full text is visible in the view dialog.');
       return;
     }
-    const fullUrl = fileUrl.startsWith('http') ? fileUrl : `${getApiBase()}${fileUrl}`;
+    const fullUrl = resolveAssetUrl(fileUrl);
     Linking.openURL(fullUrl).catch(() => {
       Alert.alert('Document Notice', 'Unable to open file attachment on this device.');
     });

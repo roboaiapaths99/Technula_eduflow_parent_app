@@ -97,6 +97,29 @@ export async function persistAuth(token, user) {
   }
 }
 
+export async function getAuthToken() {
+  if (authToken) return authToken;
+  try {
+    return await AsyncStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function resolveAssetUrl(url) {
+  if (!url) return '';
+  const s = String(url).trim();
+  if (!s) return '';
+  if (s.startsWith('http://') || s.startsWith('https://') || s.startsWith('data:')) return s;
+  const apiBase = String(getApiBase() || '').replace(/\/+$/, '');
+  const normalized = s.startsWith('/') ? s : `/${s}`;
+  if (normalized.startsWith('/upload/')) {
+    return `${apiBase}${normalized}`;
+  }
+  const root = apiBase.replace(/\/api\/?$/, '');
+  return `${root}${normalized}`;
+}
+
 export async function clearAuth() {
   authToken = null;
   currentUser = null;
@@ -607,8 +630,13 @@ export const parentApi = {
     }),
 
   // ── Announcements ──
-  getAnnouncements: (schoolId) =>
-    request(`/announcements/?school_id=${schoolId}&target_role=PARENTS`),
+  getAnnouncements: (schoolId) => {
+    if (!schoolId) return Promise.resolve([]);
+    return request(`/announcements/?school_id=${encodeURIComponent(schoolId)}&target_role=PARENTS`);
+  },
+
+  // ── Gallery ──
+  getGalleryAlbum: (albumId) => request(`/gallery/albums/${albumId}`),
 
   // ── File Upload ──
   uploadFile: async (fileUri, fileName, fileType) => {

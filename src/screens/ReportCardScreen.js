@@ -73,12 +73,14 @@ export default function ReportCardScreen({ user = {}, activeChild = null } = {})
 
   const handleOpenPdf = () => {
     const examId = report?.exam?.id || 'latest';
-    const url = `${getApiBase()}/report-cards/student/${studentId}/exam/${examId}/html`;
+    const sigParam = report?.report_sig ? `?sig=${encodeURIComponent(report.report_sig)}` : '';
+    const url = `${getApiBase()}/report-cards/student/${studentId}/exam/${examId}/html${sigParam}`;
     Linking.openURL(url).catch(err => console.warn('Cannot open URL:', err));
   };
 
   const handleOpenProgressLetter = () => {
-    const url = parentApi.getProgressLetterHtmlUrl(studentId);
+    const sigParam = report?.progress_sig ? `?sig=${encodeURIComponent(report.progress_sig)}` : '';
+    const url = `${parentApi.getProgressLetterHtmlUrl(studentId)}${sigParam}`;
     Linking.openURL(url).catch(err => console.warn('Cannot open progress letter:', err));
   };
 
@@ -530,7 +532,10 @@ export default function ReportCardScreen({ user = {}, activeChild = null } = {})
                 style={styles.openStreamBtn}
                 onPress={() => {
                   if (selectedSheet) {
-                    const url = parentApi.getExamSheetViewUrl(selectedSheet.id, user?.id);
+                    const base = parentApi.getExamSheetViewUrl(selectedSheet.id, user?.id);
+                    const url = selectedSheet.view_sig
+                      ? `${base}${base.includes('?') ? '&' : '?'}sig=${encodeURIComponent(selectedSheet.view_sig)}`
+                      : base;
                     Linking.openURL(url).catch(err => console.warn('Cannot open sheet:', err));
                   }
                 }}

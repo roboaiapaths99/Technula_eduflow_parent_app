@@ -43,6 +43,8 @@ export default function AttendanceScreen({ user = {}, activeChild = null } = {})
   };
 
   useEffect(() => {
+    setAttendanceData(null);
+    setSelectedDayRecord(null);
     loadData();
   }, [studentId]);
 

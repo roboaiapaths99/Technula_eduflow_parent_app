@@ -103,7 +103,7 @@ export default function GatePassScreen({ user, activeChild }) {
         authorized_pickup_person: pickupPerson,
         departure_time: resolvedDepartureIso,
         expected_return_time: expectedReturnTime || null,
-        school_id: activeChild.school_id || user.school_id
+        school_id: activeChild?.school_id || user?.school_id
       };
       await parentApi.requestGatePass(payload);
       Alert.alert('Request Submitted', 'Gate pass request sent to school administration for approval.');

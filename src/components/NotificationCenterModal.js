@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { parentApi, formatUserError } from '../api';
+import { useRealtimeRefresh } from '../realtime';
 import { theme } from '../theme';
 
 export default function NotificationCenterModal({ visible, onClose, onNavigate, onUnreadCountChange }) {
@@ -17,6 +18,12 @@ export default function NotificationCenterModal({ visible, onClose, onNavigate, 
       loadNotifications();
     }
   }, [visible]);
+
+  useRealtimeRefresh(['announcements', 'notifications'], () => {
+    if (visible) {
+      loadNotifications();
+    }
+  });
 
   const loadNotifications = async () => {
     setLoading(true);
@@ -84,6 +91,7 @@ export default function NotificationCenterModal({ visible, onClose, onNavigate, 
   const filteredList = notifications.filter(n => {
     if (filter === 'ALL') return true;
     const type = (n.event_type || '').toUpperCase();
+    if (filter === 'NOTICES') return type.includes('ANNOUNCEMENT') || type.includes('BROADCAST') || type.includes('NOTICE');
     if (filter === 'HOMEWORK') return type.includes('HOMEWORK');
     if (filter === 'ATTENDANCE') return type.includes('ATTENDANCE') || type.includes('ABSENCE');
     if (filter === 'FEES') return type.includes('FEE');
@@ -131,7 +139,7 @@ export default function NotificationCenterModal({ visible, onClose, onNavigate, 
 
           {/* Filters */}
           <View style={styles.filterRow}>
-            {['ALL', 'HOMEWORK', 'ATTENDANCE', 'FEES'].map(cat => (
+            {['ALL', 'NOTICES', 'HOMEWORK', 'ATTENDANCE', 'FEES'].map(cat => (
               <TouchableOpacity
                 key={cat}
                 style={[styles.filterChip, filter === cat && styles.filterChipActive]}
@@ -159,7 +167,7 @@ export default function NotificationCenterModal({ visible, onClose, onNavigate, 
           ) : (
             <FlatList
               data={filteredList}
-              keyExtractor={item => item.id}
+              keyExtractor={(item, idx) => String(item?.id ?? idx)}
               contentContainerStyle={styles.listContent}
               renderItem={({ item }) => {
                 const isUnread = !item.read_at;

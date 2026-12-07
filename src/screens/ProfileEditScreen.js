@@ -30,11 +30,12 @@ export default function ProfileEditScreen({ user, activeChild }) {
   const [allowSms, setAllowSms] = useState(false);
 
   const parentUserId = user?.id;
+  const targetProfileId = activeChild?.student_id || activeChild?.id || null;
 
   const loadProfile = async () => {
     try {
       const [profileRes, prefsRes] = await Promise.allSettled([
-        parentApi.getParentProfile(parentUserId),
+        targetProfileId ? parentApi.getParentProfile(targetProfileId) : Promise.resolve(null),
         parentApi.getNotificationPreferences(parentUserId),
       ]);
 
@@ -68,7 +69,7 @@ export default function ProfileEditScreen({ user, activeChild }) {
 
   useEffect(() => {
     loadProfile();
-  }, [parentUserId]);
+  }, [targetProfileId]);
 
   const isValidMobile = (val) => {
     if (!val) return true;
@@ -101,7 +102,10 @@ export default function ProfileEditScreen({ user, activeChild }) {
         emergency_contact_name: emergencyContactName.trim(),
         emergency_contact_phone: emergencyContactPhone ? emergencyContactPhone.replace(/[^0-9]/g, '').slice(-10) : '',
       };
-      const res = await parentApi.updateParentProfile(parentUserId, updateData);
+      let res = null;
+      if (targetProfileId) {
+        res = await parentApi.updateParentProfile(targetProfileId, updateData);
+      }
 
       // 2. Update Channel Notification Preferences
       await parentApi.updateNotificationPreferences(parentUserId, {

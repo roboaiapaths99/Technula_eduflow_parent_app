@@ -5,7 +5,7 @@ import {
   Image, Alert
 } from 'react-native';
 import { theme } from '../theme';
-import { parentApi, getApiBase, getAuthToken, formatUserError, isPlanRestrictedError } from '../api';
+import { parentApi, getApiBase, getAuthToken, resolveAssetUrl, formatUserError, isPlanRestrictedError } from '../api';
 import FeatureUnavailableCard from '../components/FeatureUnavailableCard';
 
 export default function ChatScreen({ user = {}, activeChild = null } = {}) {
@@ -23,9 +23,15 @@ export default function ChatScreen({ user = {}, activeChild = null } = {}) {
   const schoolId = activeChild?.school_id;
 
   useEffect(() => {
+    setActiveContact(null);
+    setMessages([]);
+    if (pollRef.current) {
+      clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
     loadContacts();
     return () => { if (pollRef.current) clearInterval(pollRef.current); };
-  }, [schoolId]);
+  }, [schoolId, userId]);
 
   const loadContacts = async () => {
     if (!userId || !schoolId) { setLoading(false); return; }
@@ -246,13 +252,13 @@ export default function ChatScreen({ user = {}, activeChild = null } = {}) {
         <FlatList
           ref={flatListRef}
           data={messages}
-          keyExtractor={(item) => item.id}
+          keyExtractor={(item, idx) => String(item?.id ?? idx)}
           contentContainerStyle={{ padding: 12, paddingBottom: 8 }}
           onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: false })}
           renderItem={({ item: msg }) => {
             const isMine = msg.sender_user_id === userId;
             const time = msg.created_at ? new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-            const mediaUrl = msg.media_url ? (msg.media_url.startsWith('http') ? msg.media_url : `${getApiBase()}${msg.media_url}`) : null;
+            const mediaUrl = msg.media_url ? resolveAssetUrl(msg.media_url) : null;
 
             return (
               <View style={{ alignItems: isMine ? 'flex-end' : 'flex-start', marginBottom: 8 }}>

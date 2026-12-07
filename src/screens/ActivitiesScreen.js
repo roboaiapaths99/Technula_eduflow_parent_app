@@ -4,7 +4,7 @@ import {
   ActivityIndicator, RefreshControl, Image
 } from 'react-native';
 import { theme } from '../theme';
-import { parentApi, getApiBase } from '../api';
+import { parentApi, resolveAssetUrl } from '../api';
 
 export default function ActivitiesScreen({ user, activeChild, onNavigate }) {
   const [activities, setActivities] = useState([]);
@@ -36,8 +36,7 @@ export default function ActivitiesScreen({ user, activeChild, onNavigate }) {
 
   const getFullImageUrl = (url) => {
     if (!url) return null;
-    if (url.startsWith('http')) return url;
-    return `${getApiBase()}${url}`;
+    return resolveAssetUrl(url);
   };
 
   const getCategoryColor = (cat) => {
@@ -81,7 +80,7 @@ export default function ActivitiesScreen({ user, activeChild, onNavigate }) {
         ) : (
           activities.map((act) => {
             const catColors = getCategoryColor(act.category);
-            const imageUri = getFullImageUrl(act.banner_url || act.image_url);
+            const imageUri = getFullImageUrl(act.cover_image_url || act.banner_url || act.image_url);
 
             return (
               <View key={act.id} style={styles.activityCard}>

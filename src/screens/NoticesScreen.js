@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import { theme } from '../theme';
 import { parentApi } from '../api';
+import { useRealtimeRefresh } from '../realtime';
 
 export default function NoticesScreen({ user = {}, activeChild = null } = {}) {
   const [loading, setLoading] = useState(true);
@@ -34,6 +35,8 @@ export default function NoticesScreen({ user = {}, activeChild = null } = {}) {
   useEffect(() => {
     loadData();
   }, [schoolId]);
+
+  useRealtimeRefresh(['announcements'], loadData);
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -109,8 +112,9 @@ export default function NoticesScreen({ user = {}, activeChild = null } = {}) {
                         return;
                       }
                       const msg = encodeURIComponent(`Regarding School Notice: *${n.title}*\n"${n.content}"\n(Student: ${activeChild?.name || 'Child'}, Grade ${activeChild?.grade || ''})`);
-                      const phone = String(activeChild.school_phone).replace(/[^0-9]/g, '');
-                      const targetPhone = phone.startsWith('91') ? phone : `91${phone}`;
+                      const rawPhone = String(activeChild.school_phone).trim();
+                      const phone = rawPhone.replace(/[^0-9]/g, '');
+                      const targetPhone = (rawPhone.startsWith('+') || phone.length > 10) ? phone : `91${phone}`;
                       Linking.openURL(`https://wa.me/${targetPhone}?text=${msg}`).catch(() => {});
                     }}
                     activeOpacity={0.8}

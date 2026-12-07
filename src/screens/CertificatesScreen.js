@@ -65,8 +65,9 @@ export default function CertificatesScreen({ user = {}, activeChild = null } = {
     }
   };
 
-  const handleOpenCertificate = (certNo) => {
-    const url = parentApi.getCertificateViewUrl(certNo);
+  const handleOpenCertificate = (certNo, sig = null) => {
+    const base = parentApi.getCertificateViewUrl(certNo);
+    const url = sig ? `${base}${base.includes('?') ? '&' : '?'}sig=${encodeURIComponent(sig)}` : base;
     Linking.openURL(url).catch(e => Alert.alert('Cannot Open', 'Could not open certificate URL.'));
   };
 
@@ -164,7 +165,7 @@ export default function CertificatesScreen({ user = {}, activeChild = null } = {
 
                     <TouchableOpacity
                       style={styles.downloadBtn}
-                      onPress={() => handleOpenCertificate(c.certificate_number)}
+                      onPress={() => handleOpenCertificate(c.certificate_number, c.view_sig)}
                       activeOpacity={0.8}
                     >
                       <Text style={styles.downloadBtnText}>📄 View & Print Certificate →</Text>

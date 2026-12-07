@@ -4,7 +4,7 @@ import {
   ActivityIndicator, RefreshControl, Linking, Alert
 } from 'react-native';
 import { theme } from '../theme';
-import { parentApi, getApiBase } from '../api';
+import { parentApi, resolveAssetUrl } from '../api';
 
 export default function DatesheetScreen({ user, activeChild }) {
   const [datesheets, setDatesheets] = useState([]);
@@ -40,7 +40,7 @@ export default function DatesheetScreen({ user, activeChild }) {
       Alert.alert('No PDF Attached', 'School has published the digital timetable entries below.');
       return;
     }
-    const fullUrl = pdfUrl.startsWith('http') ? pdfUrl : `${getApiBase()}${pdfUrl}`;
+    const fullUrl = resolveAssetUrl(pdfUrl);
     Linking.openURL(fullUrl).catch(() => {
       Alert.alert('Document Notice', 'Unable to open PDF link on this device.');
     });

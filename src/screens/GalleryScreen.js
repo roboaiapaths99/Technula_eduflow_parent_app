@@ -4,7 +4,7 @@ import {
   ActivityIndicator, RefreshControl, Image, Modal, Dimensions
 } from 'react-native';
 import { theme } from '../theme';
-import { parentApi, getApiBase } from '../api';
+import { parentApi, resolveAssetUrl } from '../api';
 
 const { width, height } = Dimensions.get('window');
 
@@ -40,8 +40,7 @@ export default function GalleryScreen({ user, activeChild }) {
 
   const getFullImageUrl = (url) => {
     if (!url) return 'https://images.unsplash.com/photo-1577896851231-70ef18881754?w=600';
-    if (url.startsWith('http')) return url;
-    return `${getApiBase()}${url}`;
+    return resolveAssetUrl(url);
   };
 
   if (loading) {
@@ -75,14 +74,22 @@ export default function GalleryScreen({ user, activeChild }) {
         ) : (
           <View style={styles.albumsGrid}>
             {albums.map((album) => {
-              const photoCount = (album.photos || []).length;
-              const coverPhoto = album.cover_image_url || (album.photos && album.photos[0]?.photo_url);
+              const photoCount = album.photo_count ?? (album.photos || []).length;
+              const coverPhoto = album.cover_photo_url || album.cover_image_url || (album.photos && (album.photos[0]?.image_url || album.photos[0]?.photo_url));
 
               return (
                 <TouchableOpacity
                   key={album.id}
                   style={styles.albumCard}
-                  onPress={() => setSelectedAlbum(album)}
+                  onPress={async () => {
+                    setSelectedAlbum(album);
+                    if (!album.photos && parentApi.getGalleryAlbum) {
+                      try {
+                        const detail = await parentApi.getGalleryAlbum(album.id);
+                        if (detail) setSelectedAlbum(detail);
+                      } catch (_) {}
+                    }
+                  }}
                   activeOpacity={0.85}
                 >
                   <Image
@@ -130,7 +137,7 @@ export default function GalleryScreen({ user, activeChild }) {
                   activeOpacity={0.85}
                 >
                   <Image
-                    source={{ uri: getFullImageUrl(photo.photo_url) }}
+                    source={{ uri: getFullImageUrl(photo.image_url || photo.photo_url) }}
                     style={styles.photoThumb}
                   />
                   {photo.caption && (
@@ -156,7 +163,7 @@ export default function GalleryScreen({ user, activeChild }) {
           {selectedPhoto && (
             <View style={styles.lightboxContent}>
               <Image
-                source={{ uri: getFullImageUrl(selectedPhoto.photo_url) }}
+                source={{ uri: getFullImageUrl(selectedPhoto.image_url || selectedPhoto.photo_url) }}
                 style={styles.lightboxImage}
                 resizeMode="contain"
               />

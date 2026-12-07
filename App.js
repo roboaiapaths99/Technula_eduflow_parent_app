@@ -8,7 +8,9 @@ import { theme } from './src/theme';
 import { parentApi, loadPersistedAuth, clearAuth, setOnAuthExpired, getApiBase, getStoredToken } from './src/api';
 import ErrorBoundary from './src/ErrorBoundary';
 
-LogBox.ignoreAllLogs(); // Prevents developer warnings from interrupting parent app experience
+if (typeof __DEV__ !== 'undefined' && !__DEV__) {
+  LogBox.ignoreAllLogs();
+}
 
 // Screens
 import LoginScreen from './src/screens/LoginScreen';
@@ -201,8 +203,9 @@ function AppContent() {
       const wsBase = String(getApiBase() || '').replace(/\/+$/, '').replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:');
       if (!wsBase) return;
       try {
-        ws = new WebSocket(`${wsBase}/realtime/ws?token=${encodeURIComponent(token)}`);
+        ws = new WebSocket(`${wsBase}/realtime/ws`);
         ws.onopen = () => {
+          try { ws.send(JSON.stringify({ type: 'auth', token })); } catch (_) { }
           if (pingTimer) clearInterval(pingTimer);
           pingTimer = setInterval(() => {
             if (ws && ws.readyState === WebSocket.OPEN) {

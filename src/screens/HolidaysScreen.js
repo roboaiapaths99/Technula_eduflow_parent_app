@@ -29,10 +29,11 @@ export default function HolidaysScreen({ user, activeChild }) {
   };
 
   const calculateNextHoliday = (list) => {
-    const today = new Date().toISOString().split('T')[0];
-    const upcoming = list
-      .filter(h => (h.end_date || h.start_date) >= today)
-      .sort((a, b) => a.start_date.localeCompare(b.start_date));
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const upcoming = (list || [])
+      .filter(h => (h?.end_date || h?.start_date || '') >= today)
+      .sort((a, b) => String(a?.start_date || '').localeCompare(String(b?.start_date || '')));
     return upcoming[0] || null;
   };
 

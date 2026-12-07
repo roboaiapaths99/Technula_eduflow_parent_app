@@ -38,7 +38,8 @@ export function useRealtimeRefresh(resources = [], onRefresh) {
           (resList.includes('parent_links') && (evt.includes('PARENT') || evt.includes('STUDENT_LINK'))) ||
           (resList.includes('timetable') && evt.includes('TIMETABLE')) ||
           (resList.includes('marks') && (evt.includes('MARKS') || evt.includes('RESULT'))) ||
-          (resList.includes('leaves') && evt.includes('LEAVE'));
+          (resList.includes('leaves') && evt.includes('LEAVE')) ||
+          (resList.includes('announcements') && (evt.includes('ANNOUNCEMENT') || evt.includes('BROADCAST') || evt.includes('NOTICE')));
         if (matches) {
           cbRef.current?.();
         }

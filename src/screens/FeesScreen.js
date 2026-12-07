@@ -148,14 +148,16 @@ export default function FeesScreen({ user = {}, activeChild = null } = {}) {
     }
   };
 
-  const handleOpenOfficialReceipt = (receiptNo) => {
-    const url = parentApi.getFeeReceiptHtmlUrl(receiptNo);
+  const handleOpenOfficialReceipt = (receiptNo, sig = null) => {
+    const base = parentApi.getFeeReceiptHtmlUrl(receiptNo);
+    const url = sig ? `${base}${base.includes('?') ? '&' : '?'}sig=${encodeURIComponent(sig)}` : base;
     Linking.openURL(url).catch(() => Alert.alert('Cannot Open', 'Could not open printable official receipt.'));
   };
 
   const handleShareReceipt = async (receipt) => {
     if (!receipt?.receipt_no) return;
-    const verifyUrl = `${getApiBase()}/fees/verify-receipt/${encodeURIComponent(receipt.receipt_no)}`;
+    const sigParam = receipt.receipt_sig ? `?sig=${encodeURIComponent(receipt.receipt_sig)}` : '';
+    const verifyUrl = `${getApiBase()}/fees/verify-receipt/${encodeURIComponent(receipt.receipt_no)}${sigParam}`;
     const lines = [
       `${receipt.school?.name || 'School Fee Receipt'}`,
       `Receipt No: ${receipt.receipt_no}`,
@@ -174,8 +176,9 @@ export default function FeesScreen({ user = {}, activeChild = null } = {}) {
     }
   };
 
-  const handleOpenPublicVerify = (receiptNo) => {
-    const url = `${getApiBase()}/fees/verify-receipt/${encodeURIComponent(receiptNo)}`;
+  const handleOpenPublicVerify = (receiptNo, sig = null) => {
+    const sigParam = sig ? `?sig=${encodeURIComponent(sig)}` : '';
+    const url = `${getApiBase()}/fees/verify-receipt/${encodeURIComponent(receiptNo)}${sigParam}`;
     Linking.openURL(url).catch(e => Alert.alert('Cannot Open', 'Could not open verification URL.'));
   };
 
@@ -678,7 +681,7 @@ export default function FeesScreen({ user = {}, activeChild = null } = {}) {
 
                       <TouchableOpacity
                         style={styles.verifyLinkBtn}
-                        onPress={() => handleOpenPublicVerify(receiptModal.receipt_no)}
+                        onPress={() => handleOpenPublicVerify(receiptModal.receipt_no, receiptModal.receipt_sig)}
                       >
                         <Text style={styles.verifyLinkText}>🔗 Verify Authenticity in Official Registry →</Text>
                       </TouchableOpacity>
@@ -688,7 +691,7 @@ export default function FeesScreen({ user = {}, activeChild = null } = {}) {
                   <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
                     <TouchableOpacity
                       style={[styles.closeReceiptBtn, { flex: 1, marginTop: 0, backgroundColor: theme.colors.primary }]}
-                      onPress={() => handleOpenOfficialReceipt(receiptModal.receipt_no)}
+                      onPress={() => handleOpenOfficialReceipt(receiptModal.receipt_no, receiptModal.receipt_sig)}
                     >
                       <Text style={styles.closeReceiptText}>Open / Print</Text>
                     </TouchableOpacity>

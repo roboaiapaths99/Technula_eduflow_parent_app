@@ -4,7 +4,7 @@ import {
   ActivityIndicator, RefreshControl, Image, Linking, Alert
 } from 'react-native';
 import { theme } from '../theme';
-import { parentApi, getApiBase } from '../api';
+import { parentApi, getApiBase, resolveAssetUrl } from '../api';
 import { useRealtimeRefresh } from '../realtime';
 
 export default function HomeScreen({
@@ -61,9 +61,12 @@ export default function HomeScreen({
 
       if (digestRes.status === 'fulfilled' && digestRes.value) {
         setDailyDigest(digestRes.value);
+      } else {
+        setDailyDigest(null);
       }
 
       // Check student birthday & latest announcement
+      setIsBirthday(false);
       const schoolId = activeChild?.school_id || user?.school_id;
       if (schoolId) {
         parentApi.getTodaysBirthdays(schoolId).then((bRes) => {
@@ -72,7 +75,8 @@ export default function HomeScreen({
           if (match) {
             setIsBirthday(true);
           } else if (activeChild?.dob) {
-            const todayStr = new Date().toISOString().slice(5, 10);
+            const now = new Date();
+            const todayStr = `${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
             if (activeChild.dob.slice(5, 10) === todayStr) setIsBirthday(true);
           }
         }).catch(() => {});
@@ -82,9 +86,9 @@ export default function HomeScreen({
           const startOfToday = new Date();
           startOfToday.setHours(0, 0, 0, 0);
           const activeNotices = list.filter((n) => {
-            const dateStr = n?.expires_at || n?.valid_until || n?.event_date || n?.end_date || n?.created_at;
-            if (!dateStr) return true;
-            const d = new Date(dateStr);
+            const expiryStr = n?.expires_at || n?.valid_until || n?.event_date || n?.end_date;
+            if (!expiryStr) return true;
+            const d = new Date(expiryStr);
             if (isNaN(d.getTime())) return true;
             return d >= startOfToday;
           });
@@ -103,7 +107,7 @@ export default function HomeScreen({
     loadStudentData();
   }, [studentId]);
 
-  useRealtimeRefresh(['homework', 'parent_links', 'fees', 'marks', 'leaves'], () => {
+  useRealtimeRefresh(['homework', 'parent_links', 'fees', 'marks', 'leaves', 'announcements'], () => {
     if (studentId) loadStudentData();
   });
 
@@ -157,7 +161,7 @@ export default function HomeScreen({
     .toUpperCase();
 
   const rawPhoto = s.photo_url || s.photo;
-  const photoUrl = rawPhoto ? (rawPhoto.startsWith('http') ? rawPhoto : `${getApiBase()}${rawPhoto}`) : null;
+  const photoUrl = rawPhoto ? resolveAssetUrl(rawPhoto) : null;
 
   return (
     <ScrollView
