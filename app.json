@@ -12,7 +12,7 @@
     },
     "android": {
       "package": "com.technula.eduflow",
-      "versionCode": 1,
+      "versionCode": 11,
       "allowBackup": false,
       "softwareKeyboardLayoutMode": "pan",
       "permissions": [
